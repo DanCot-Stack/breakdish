@@ -1265,7 +1265,7 @@ test("Match Centre renders controls only from server-granted match permissions",
   const matchCore = await readFile(new URL("../match-scoreboard-core.mjs", import.meta.url), "utf8");
   const workflowPreviewHtml = await readFile(new URL("../match-workflow-preview.html", import.meta.url), "utf8");
   const workflowPreviewApi = await readFile(new URL("../match-workflow-preview-api.js", import.meta.url), "utf8");
-  const scoreboardHeader = matchScript.match(/function buildCardHeader\([\s\S]*?return header;\n  \}/)?.[0] || "";
+  const scoreboardHeader = matchScript.match(/function buildCardHeader\([\s\S]*?return header;\r?\n  \}/)?.[0] || "";
   assert.ok(scoreboardHeader, "The detailed match header renderer is present.");
   assert.match(matchScript, /const isOwnerAttestedMatch = match\.confirmationMode === "owner_attestation"/);
   assert.match(matchScript, /const isEventOrganizerAttestedMatch = match\.confirmationMode === "event_organizer_attestation"/,

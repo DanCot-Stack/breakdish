@@ -98,6 +98,12 @@ export function parseTapSummary(output) {
   return summary;
 }
 
+export function isAcceptedSourceSummary(exitCode, summary) {
+  return exitCode === 0 && summary !== null && summary.tests === summary.pass + summary.fail + summary.cancelled + summary.skipped + summary.todo &&
+    summary.fail === 0 && summary.cancelled === 0 &&
+    summary.skipped === 3 && summary.todo === 0;
+}
+
 function retainTail(current, chunk, maximum = 32768) {
   return `${current}${chunk}`.slice(-maximum);
 }
@@ -133,6 +139,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const summary = parseTapSummary(stdoutTail);
     if (summary) process.stdout.write(`\nSOURCE_TEST_SUMMARY ${JSON.stringify(summary)}\n`);
     else process.stderr.write("Source test summary missing or malformed; treating run as failed.\n");
-    process.exitCode = exitCode === 0 && summary && summary.fail === 0 && summary.cancelled === 0 ? 0 : 1;
+    process.exitCode = isAcceptedSourceSummary(exitCode, summary) ? 0 : 1;
   }
 }

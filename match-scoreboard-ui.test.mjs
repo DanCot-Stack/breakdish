@@ -43,7 +43,7 @@ test("SET SCORE boxes flank the timer only when the API supplies persisted set r
   assert.match(timer, /panel\.dataset\.hasSetScores = savedSetScore \? "true" : "false"/);
   assert.match(timer, /if \(savedSetScore\) \{\s*panel\.append\(buildSetScorePanel\(match, 1, savedSetScore\.home\)\)/);
   assert.match(timer, /if \(savedSetScore\) \{\s*panel\.append\(buildSetScorePanel\(match, 2, savedSetScore\.away\)\)/);
-  const cardHeader = client.match(/function buildCardHeader\([\s\S]*?return header;\n  \}/)?.[0] || "";
+  const cardHeader = client.match(/function buildCardHeader\([\s\S]*?return header;\r?\n  \}/)?.[0] || "";
   assert.ok(cardHeader);
   assert.doesNotMatch(cardHeader, /buildSetScorePanel/);
   assert.match(client, /"SET SCORE"/);
@@ -65,7 +65,7 @@ test("break highlighting appears only when the saved projection names side 1 or 
 });
 
 test("slim timer is placed immediately above the score cards and uses only saved timestamps", () => {
-  const header = client.match(/function buildCardHeader\([\s\S]*?return header;\n  \}/)?.[0] || "";
+  const header = client.match(/function buildCardHeader\([\s\S]*?return header;\r?\n  \}/)?.[0] || "";
   assert.ok(header);
   assert.match(header, /const timer = buildMatchTimerPanel\(match\)[\s\S]*?header\.append\(progress, timer, score\)/);
   assert.match(client, /formatElapsedMatchTime\(match, Date\.now\(\), serverOffsetMs\)/);

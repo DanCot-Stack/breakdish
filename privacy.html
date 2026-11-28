@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#100e11">
+  <meta name="theme-color" content="#07101d">
   <meta name="description" content="Privacy information for the BREAK DISH website and contact form.">
   <meta name="breakdish-api-url" content="https://api.break-dish.com">
   <title>Privacy & Cookies | BREAK DISH</title>
@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
+  <link rel="stylesheet" href="site-theme.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -24,7 +25,7 @@
       <div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div>
       <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
     </div>
-    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="index.html#tables">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="index.html#fixtures">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="standings.html">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
   </header>
   <main class="legal-main" id="main">
     <div class="legal-heading">
@@ -43,9 +44,10 @@
         <p>The form asks for your name, email address, enquiry topic and message. When the API handles a request, it also uses the connection IP address temporarily for rate limiting. The API's rate-limit window is 15 minutes; its counters are held in process memory and are not message storage.</p>
         <p>The API sends accepted enquiries to the configured inbox through Resend. It does not save messages to a database or local files. Resend and the recipient's email service may process or retain the email under their own service settings. This project does not define a retention period for those copies.</p>
       </section>
-      <section>
+      <section id="player-profile-privacy">
         <h2>Player accounts and profiles</h2>
         <p>When you register, the account service processes your name, email address and password credential. The password is handled by Better Auth and stored as a password hash in the PostgreSQL account database, not as plain text. When you open your account page, BREAK DISH creates or updates a player profile containing your display name and any location or biography you choose to provide. The current API exposes these profile fields only to the signed-in account; public player pages are not available yet.</p>
+        <p><strong>Approved profile policy for a future public profile feature (not active yet):</strong> display name, supplied profile photo, competitive statistics, achievements, competitive head-to-head and published competitive results are intended to be public. Biography and town are intended to be public by default with individual privacy controls. Home venue requires explicit publication permission. Practice statistics, history and head-to-head are private by default and, if separately published, remain separate from competitive records and official standings. Email, telephone, date of birth, residential address, personal contact details, credentials, account settings and security information must remain private. Existing profile information will not be exposed under these defaults until it has been reviewed and the required notice, stored preferences and server-side access controls are in place. This feature is still in development; the current signed-in-only API behavior remains in effect.</p>
         <p>The account service uses a session cookie to keep you signed in. Account and profile data is stored in PostgreSQL. This project does not yet provide an account deletion or profile deletion feature, so the operator must set and publish a retention and deletion process before launch.</p>
       </section>
       <section>
@@ -76,7 +78,7 @@
     </div>
   </main>
   <footer class="site-footer">
-    <div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#about">About</a><a href="index.html#leagues">Leagues</a><a href="index.html#contact">Contact</a></div></div>
+    <div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="index.html#active-leagues">Leagues</a><a href="index.html#contact">Contact</a></div></div>
     <div class="footer-bottom"><span>© <span id="year"></span> BREAK DISH. ALL RIGHTS RESERVED.</span><span>BUILT FOR THE UK POOL COMMUNITY.</span><span><a href="privacy.html" aria-current="page">Privacy</a> · <a href="terms.html">Terms</a> · <a href="privacy.html#cookies">Cookies</a></span></div>
   </footer>
 </body>

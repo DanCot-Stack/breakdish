@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#100e11">
+  <meta name="theme-color" content="#07101d">
   <meta name="description" content="Follow BREAK DISH matches currently being played." />
   <meta name="breakdish-api-url" content="https://api.break-dish.com">
   <title>Live Matches | BREAK DISH</title>
@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
   <script src="live-matches.js" defer></script>
+  <link rel="stylesheet" href="site-theme.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -24,9 +25,9 @@
     </div>
     <nav id="primary-nav" class="primary-nav" aria-label="Main navigation">
       <a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a>
-      <details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="index.html#tables">League Tables</a></div></details>
+      <details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="standings.html">League Tables</a></div></details>
       <details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html" aria-current="page">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details>
-      <a href="join-league.html#league-directory">Leagues</a><a href="index.html#fixtures">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a>
+      <a href="join-league.html#league-directory">Leagues</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a>
       <div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div>
     </nav>
   </header>

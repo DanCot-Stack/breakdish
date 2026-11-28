@@ -90,16 +90,23 @@ if (livePage) {
   }
 
   function updateRow(article, match) {
+    const publicSummary = match.publicSummary === true;
     const category = labels[match.type] || "Match";
-    article.querySelector("[data-category]").textContent = category;
+    const categoryTag = article.querySelector("[data-category]");
+    categoryTag.textContent = category;
+    categoryTag.hidden = publicSummary;
     const eventName = match.leagueName || match.tournamentName || "Competition match";
-    article.querySelector("[data-event]").textContent = eventName;
+    const event = article.querySelector("[data-event]");
+    event.textContent = eventName;
+    event.hidden = publicSummary;
     article.querySelector(".live-match-home").textContent = match.homeTeam || match.homeSideName || "Home side";
     article.querySelector(".live-match-away").textContent = match.awayTeam || match.awaySideName || "Away side";
     article.querySelector("[data-score]").textContent = `${match.homeScore}–${match.awayScore}`;
     article.querySelector("[data-score]").setAttribute("aria-label", `Score ${match.homeScore} to ${match.awayScore}`);
     const meta = [match.divisionName, match.venue].filter(Boolean).join(" · ");
-    article.querySelector("[data-meta]").textContent = meta || "";
+    const metaElement = article.querySelector("[data-meta]");
+    metaElement.textContent = meta || "";
+    metaElement.hidden = publicSummary || !meta;
     const frame = article.querySelector("[data-frame]");
     frame.textContent = currentFrameText(match.currentFrame);
     frame.hidden = !match.currentFrame;
@@ -108,6 +115,7 @@ if (livePage) {
     timer.dataset.completedAt = match.completedAt || "";
     timer.textContent = formatElapsed(match.startedAt, match.completedAt);
     timer.setAttribute("aria-label", `Elapsed match time ${timer.textContent}`);
+    timer.hidden = publicSummary || !match.startedAt;
     article.querySelector("[data-view-match]").href = `match.html?id=${encodeURIComponent(match.id)}`;
   }
 

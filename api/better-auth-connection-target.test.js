@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix as posixPath, win32 as windowsPath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "pg";
 import {
@@ -17,9 +17,20 @@ import {
 } from "./better-auth-connection-target.mjs";
 
 const rootCertificate = "-----BEGIN CERTIFICATE-----\nsynthetic-test-ca\n-----END CERTIFICATE-----\n";
-const harnessPowerShell = process.platform === "win32" && process.env.USERPROFILE
-  ? join(process.env.USERPROFILE, ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "native", "powershell", "pwsh.exe")
-  : null;
+export function findPowerShell7Executable({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
+  const pathApi = platform === "win32" ? windowsPath : posixPath;
+  const pathParts = String(env.PATH || "").split(platform === "win32" ? ";" : ":").filter(Boolean);
+  const candidates = [];
+  if (platform === "win32" && env.USERPROFILE) {
+    candidates.push(pathApi.join(env.USERPROFILE, ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "native", "powershell", "pwsh.exe"));
+  }
+  const executableNames = platform === "win32" ? ["pwsh.exe"] : ["pwsh"];
+  for (const directory of pathParts) {
+    for (const name of executableNames) candidates.push(pathApi.join(directory, name));
+  }
+  return candidates.find((candidate) => exists(candidate)) ?? null;
+}
+const harnessPowerShell = findPowerShell7Executable();
 const expected = Object.freeze({
   host: "127.0.0.1",
   port: 54321,
@@ -225,9 +236,27 @@ test("valid URL inputs and post-parse differences are reported as separate verif
     "post-parse results cannot be accepted after a failed pre-parse URL boundary");
 });
 
-test("PowerShell ProcessStartInfo inherits the verified synthetic target through Node and Better Auth config loading", {
-  skip: !harnessPowerShell || !existsSync(harnessPowerShell) ? "the harness PowerShell 7 runtime is unavailable" : false
-}, async (t) => {
+test("PowerShell 7 discovery uses the installed PATH runtime on Linux and never selects Windows PowerShell 5.1", () => {
+  const linuxPath = findPowerShell7Executable({
+    platform: "linux",
+    env: { PATH: "/usr/local/bin:/opt/microsoft/powershell/7" },
+    exists: (candidate) => candidate === "/opt/microsoft/powershell/7/pwsh"
+  });
+  assert.equal(linuxPath, "/opt/microsoft/powershell/7/pwsh");
+
+  const missingLinuxPath = findPowerShell7Executable({ platform: "linux", env: { PATH: "/usr/bin" }, exists: () => false });
+  assert.equal(missingLinuxPath, null);
+
+  const windowsPath = findPowerShell7Executable({
+    platform: "win32",
+    env: { USERPROFILE: "C:\\Users\\synthetic", PATH: "C:\\Program Files\\PowerShell\\7" },
+    exists: (candidate) => candidate.endsWith("\\pwsh.exe") && candidate.includes("PowerShell\\7")
+  });
+  assert.equal(windowsPath, "C:\\Program Files\\PowerShell\\7\\pwsh.exe");
+});
+
+test("PowerShell ProcessStartInfo inherits the verified synthetic target through Node and Better Auth config loading", async (t) => {
+  assert.ok(harnessPowerShell, "PowerShell 7 must be available on the test runner PATH or in the verified Windows runtime cache.");
   const directory = await mkdtemp(join(tmpdir(), "breakdish-auth-config-target-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const caDirectory = join(directory, "synthetic CA path with spaces");

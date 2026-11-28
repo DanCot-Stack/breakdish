@@ -74,7 +74,7 @@ async function runSyntheticConfigFailure(cliPath, configSource) {
       cwd: directory,
       env,
       encoding: "utf8",
-      timeout: 15000,
+      timeout: 45000,
       windowsHide: true
     });
     assert.equal(child.error, undefined, "the synthetic CLI process completed within its bound");

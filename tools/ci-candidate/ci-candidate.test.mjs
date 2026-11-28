@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   createSourceTestEnvironment,
+  isAcceptedSourceSummary,
   listSourceTestFiles,
   parseTapSummary,
   readSourceTestManifest,
@@ -18,6 +19,7 @@ import {
   migrationExecutorShapeIsSafe,
   parseExactTapSummary
 } from "./run-event-engine-postgres.mjs";
+import { canonicalPublicationBytes, sha256CanonicalPublicationContent } from "./publication-integrity.mjs";
 
 const candidateWorkflow = new URL("./source-regression.yml.inactive", import.meta.url);
 const candidateDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -89,6 +91,33 @@ test("source test summary reports tests, pass, failure, cancellation, skips and 
     "# tests 2", "# pass 2", "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0"
   ].join("\n")), { tests: 2, pass: 2, fail: 0, cancelled: 0, skipped: 0, todo: 0 });
   assert.equal(parseTapSummary("# tests 2\n# pass 2\n# fail 0"), null);
+});
+
+test("source workflow accepts only a clean complete run with the three documented database skips", () => {
+  const passing = { tests: 909, pass: 906, fail: 0, cancelled: 0, skipped: 3, todo: 0 };
+  assert.equal(isAcceptedSourceSummary(0, passing), true);
+  for (const summary of [
+    { ...passing, fail: 1, pass: 905, skipped: 3 },
+    { ...passing, cancelled: 1 },
+    { ...passing, skipped: 4, pass: 905 },
+    { ...passing, skipped: 2, pass: 907 },
+    { ...passing, todo: 1 },
+    { ...passing, tests: 910 },
+    null
+  ]) assert.equal(isAcceptedSourceSummary(0, summary), false);
+  assert.equal(isAcceptedSourceSummary(1, passing), false);
+});
+
+test("canonical publication hashing normalizes only CRLF text while keeping binary bytes exact", () => {
+  const lf = Buffer.from("line one\nline two\n", "utf8");
+  const crlf = Buffer.from("line one\r\nline two\r\n", "utf8");
+  assert.equal(sha256CanonicalPublicationContent("sample.mjs", lf), sha256CanonicalPublicationContent("sample.mjs", crlf));
+  assert.deepEqual(canonicalPublicationBytes("image.png", Buffer.from([0x00, 0x0d, 0x0a, 0xff])),
+    Buffer.from([0x00, 0x0d, 0x0a, 0xff]));
+  assert.notEqual(sha256CanonicalPublicationContent("image.png", Buffer.from([0x00, 0x0d, 0x0a, 0xff])),
+    sha256CanonicalPublicationContent("image.png", Buffer.from([0x00, 0x0a, 0xff])));
+  assert.equal(sha256CanonicalPublicationContent("sample.mjs", Buffer.from("same\rline\n", "utf8")),
+    sha256CanonicalPublicationContent("sample.mjs", Buffer.from("same\rline\n", "utf8")));
 });
 
 test("source test child receives only the fixed non-secret runtime environment allowlist", () => {
@@ -258,9 +287,12 @@ test("Migration 021–025 executor evidence is fail-closed and excludes superuse
   assert.equal(migrationExecutorShapeIsSafe(null), false);
 });
 
-test("review-only publication manifest is complete, deduplicated and byte-hash verified", async () => {
+test("Gate 2 historical manifest and Gate 3 correction overlay are complete and cross-platform hash verified", async () => {
   const manifest = await readFile(new URL("./publication-manifest.md", import.meta.url), "utf8");
   const hashFile = await readFile(new URL("./publication-sha256-2026-11-27.txt", import.meta.url), "utf8");
+  const baseCanonicalHashFile = await readFile(new URL("./publication-sha256-gate2-canonical-2026-11-28.txt", import.meta.url), "utf8");
+  const correctionManifest = await readFile(new URL("./publication-manifest-gate3-correction-2026-11-28.md", import.meta.url), "utf8");
+  const correctionHashFile = await readFile(new URL("./publication-sha256-gate3-correction-2026-11-28.txt", import.meta.url), "utf8");
   const rows = manifest.split(/\r?\n/u).filter((line) => /^\|\s*\d+\s*\|/u.test(line)).map((line) => {
     const columns = line.split("|").map((column) => column.trim());
     return {
@@ -291,10 +323,53 @@ test("review-only publication manifest is complete, deduplicated and byte-hash v
   });
   assert.deepEqual(hashes.map((row) => row.projectPath), rows.map((row) => row.projectPath)
     .filter((projectPath) => projectPath !== "tools/ci-candidate/publication-sha256-2026-11-27.txt"),
-  "The integrity list covers every closure file except itself, which cannot provide a stable self-hash.");
+  "The original approved Gate 2 integrity list is preserved byte-for-byte as historical evidence.");
+
+  const parseHashList = (contents) => contents.trimEnd().split(/\r?\n/u).map((line) => {
+    const separator = line.indexOf("  ");
+    assert.equal(separator, 64, "Each integrity row must contain one SHA-256 and one project-relative path.");
+    return { sha256: line.slice(0, separator), projectPath: line.slice(separator + 2) };
+  });
+  const baseCanonicalHashes = parseHashList(baseCanonicalHashFile);
+  assert.equal(baseCanonicalHashes.length, 289, "The canonical baseline covers the complete exact Gate 2 Git tree.");
+  assert.equal(new Set(baseCanonicalHashes.map((row) => row.projectPath)).size, baseCanonicalHashes.length);
+  assert.ok(rows.every((row) => baseCanonicalHashes.some((item) => item.projectPath === row.projectPath)),
+    "The complete baseline digest set includes every historical Gate 2 manifest path.");
+
+  const correctionRows = correctionManifest.split(/\r?\n/u)
+    .filter((line) => /^\|\s*\d+\s*\|/u.test(line)).map((line) => {
+      const columns = line.split("|").map((column) => column.trim());
+      return {
+        number: Number(columns[1]),
+        projectPath: columns[2].replace(/^<code>|<\/code>$/gu, ""),
+        change: columns[3],
+        purpose: columns[4],
+        frontendDisposition: columns[5]
+      };
+    });
+  assert.ok(correctionRows.length >= 15, "The correction snapshot records the required direct and transitive files.");
+  assert.deepEqual(correctionRows.map((row) => row.number), correctionRows.map((_row, index) => index + 1));
+  assert.equal(new Set(correctionRows.map((row) => row.projectPath)).size, correctionRows.length);
+  for (const required of [
+    "password-reset.html", "super-admin.html", "super-admin.css", "venue-finder.mjs", "feature-nav.mjs",
+    "match-preview.html", "tools/ci-candidate/README.md", "tools/local-account-browser-acceptance.mjs", "tools/website-preview-server.mjs",
+    "visual-review/super-admin/super-admin-preview.css", "api/better-auth-connection-target.test.js",
+    "api/better-auth-target-marker.test.js", "api/server.test.js", "match-scoreboard-ui.test.mjs"
+  ]) assert.ok(correctionRows.some((row) => row.projectPath === required), `Correction manifest includes ${required}.`);
+  for (const internalPreview of ["match-preview.html", "visual-review/super-admin/super-admin-preview.css"]) {
+    assert.equal(correctionRows.find((row) => row.projectPath === internalPreview)?.frontendDisposition, "Excluded from frontend package");
+  }
+  const correctionHashes = parseHashList(correctionHashFile);
+  assert.deepEqual(correctionHashes.map((row) => row.projectPath), correctionRows.map((row) => row.projectPath)
+    .filter((projectPath) => projectPath !== "tools/ci-candidate/publication-sha256-gate3-correction-2026-11-28.txt"),
+  "Correction hashes cover every listed overlay file except the digest file itself.");
+
   const root = path.resolve(candidateDirectory, "../..");
   const ownerProfilePath = /[A-Z]:\\Users\\(?!test(?:er)?(?:-user)?\\|example\\|placeholder\\|\$[A-Z_]+\\)[^\\\s"']+/iu;
-  for (const item of hashes) {
+  const correctionPathSet = new Set(correctionRows.map((row) => row.projectPath));
+  const baseHashMap = new Map(baseCanonicalHashes.map((row) => [row.projectPath, row.sha256]));
+  const correctionHashMap = new Map(correctionHashes.map((row) => [row.projectPath, row.sha256]));
+  for (const item of [...baseCanonicalHashes.filter((row) => !correctionPathSet.has(row.projectPath)), ...correctionHashes]) {
     const absolute = path.resolve(root, item.projectPath);
     assert.ok(absolute.startsWith(`${root}${path.sep}`), "Manifest paths must stay within the project.");
     const contents = await readFile(absolute);
@@ -302,6 +377,7 @@ test("review-only publication manifest is complete, deduplicated and byte-hash v
       assert.doesNotMatch(contents.toString("utf8"), ownerProfilePath,
         `The public CI closure must not disclose a workstation user-profile path: ${item.projectPath}`);
     }
-    assert.equal(createHash("sha256").update(contents).digest("hex").toString("hex"), item.sha256, item.projectPath);
+    const expected = correctionHashMap.get(item.projectPath) ?? baseHashMap.get(item.projectPath);
+    assert.equal(sha256CanonicalPublicationContent(item.projectPath, contents), expected, item.projectPath);
   }
 });

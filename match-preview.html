@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100e11">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="breakdish-local-preview" content="true">
+  <title>Local Match Centre Preview | BREAK DISH</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .visual-preview-banner {
+      padding: 12px var(--page-gutter);
+      border-bottom: 1px solid var(--gold);
+      background: #272019;
+      color: #ffe2a1;
+      font-size: 14px;
+      font-weight: 700;
+      text-align: center;
+    }
+    .visual-preview-banner strong { color: #fff; }
+    .visual-preview-notice {
+      margin: 0;
+      padding: 10px 14px;
+      border: 1px solid rgba(157, 185, 206, .45);
+      background: rgba(37, 57, 70, .45);
+      color: #d6e5f1;
+      text-align: center;
+    }
+    .visual-preview-score-note {
+      margin: 12px 0 0;
+      color: #d6cbd0;
+      font-size: 14px;
+      text-align: center;
+    }
+    .visual-preview-footer {
+      padding: 20px var(--page-gutter);
+      color: #d0c4c8;
+      font-size: 13px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to scoreboard</a>
+  <div class="visual-preview-banner" role="note">
+    LOCAL VISUAL PREVIEW · <strong>SYNTHETIC SAMPLE DATA ONLY</strong> · Not a real match
+  </div>
+  <main id="main" class="guide-main match-main has-match-detail">
+    <section class="match-centre-content" aria-label="Match Centre visual preview">
+      <div class="match-detail">
+        <header class="match-scoreboard-header">
+          <div class="match-scoreboard-identity">
+            <h1 class="match-scoreboard-title">Match Centre scoreboard</h1>
+            <div class="match-scoreboard-labels">
+              <span class="match-category-tag">Practice Match</span>
+              <span class="match-state-tag is-in_progress">Live</span>
+            </div>
+            <p class="match-list-meta">Synthetic venue · Sample match for layout review</p>
+            <strong class="match-test-label">TEST MATCH — EXCLUDED FROM STATISTICS</strong>
+          </div>
+          <time class="live-match-timer match-scoreboard-timer" id="previewTimer" aria-label="Elapsed match time 00:12:34">00:12:34</time>
+          <div class="match-score-summary" aria-label="Synthetic frame score: Sample Player A 2 to Sample Player B 1">
+            <section class="match-score-side is-side-1" aria-label="Sample Player A frame score">
+              <span class="match-score-team">Sample Player A</span>
+              <strong class="match-score-number">2</strong>
+              <div class="match-score-actions" aria-label="Visual scoring controls for Sample Player A">
+                <button class="match-score-control is-add" type="button" aria-label="Preview only: award a frame to Sample Player A" data-visual-control>+</button>
+                <button class="match-score-control is-correct" type="button" aria-label="Preview only: retract a frame from Sample Player A" data-visual-control>−</button>
+              </div>
+            </section>
+            <section class="match-score-side is-side-2" aria-label="Sample Player B frame score">
+              <span class="match-score-team">Sample Player B</span>
+              <strong class="match-score-number">1</strong>
+              <div class="match-score-actions" aria-label="Visual scoring controls for Sample Player B">
+                <button class="match-score-control is-add" type="button" aria-label="Preview only: award a frame to Sample Player B" data-visual-control>+</button>
+                <button class="match-score-control is-correct" type="button" aria-label="Preview only: retract a frame from Sample Player B" data-visual-control>−</button>
+              </div>
+            </section>
+            <small class="match-score-progress">3 of 5 frames played · 2 remaining</small>
+          </div>
+        </header>
+
+        <p class="visual-preview-notice" id="previewNotice" role="status" aria-live="polite">
+          Preview-only controls: clicking + or − sends no request and changes no score.
+        </p>
+        <section class="score-frame-active" aria-label="Current frame">
+          <article class="score-frame-card is-current">
+            <div class="score-frame-heading">
+              <span class="score-frame-number">FRAME 4</span>
+              <span class="match-state-tag is-in_progress">Current frame</span>
+            </div>
+            <p class="score-frame-current-players is-singles-pair">Sample Player A · Sample Player B</p>
+          </article>
+        </section>
+
+        <details class="score-frame-group is-history">
+          <summary>Completed frames · 3</summary>
+          <div class="score-frame-list">
+            <details class="score-frame-history-row">
+              <summary><span class="score-frame-history-number">Frame 1</span><span class="score-frame-history-winner">Sample Player A won</span><span class="score-frame-history-event">Dish · Sample Player A</span></summary>
+              <article class="score-frame-card is-complete score-frame-history-detail">
+                <div class="score-frame-heading"><span class="score-frame-number">FRAME 1</span><span class="match-state-tag is-completed">Completed</span></div>
+                <p class="score-frame-result">Sample Player A won.</p>
+                <p class="score-frame-current-players">Sample Player A · Sample Player B</p>
+                <p class="score-frame-event">Dish · Sample Player A</p>
+              </article>
+            </details>
+            <details class="score-frame-history-row">
+              <summary><span class="score-frame-history-number">Frame 2</span><span class="score-frame-history-winner">Sample Player B won</span><span class="score-frame-history-event">No Dish recorded</span></summary>
+              <article class="score-frame-card is-complete score-frame-history-detail">
+                <div class="score-frame-heading"><span class="score-frame-number">FRAME 2</span><span class="match-state-tag is-completed">Completed</span></div>
+                <p class="score-frame-result">Sample Player B won.</p>
+                <p class="score-frame-current-players">Sample Player A · Sample Player B</p>
+              </article>
+            </details>
+            <details class="score-frame-history-row">
+              <summary><span class="score-frame-history-number">Frame 3</span><span class="score-frame-history-winner">Sample Player A won</span><span class="score-frame-history-event">Counter Dish · Sample Player A</span></summary>
+              <article class="score-frame-card is-complete score-frame-history-detail">
+                <div class="score-frame-heading"><span class="score-frame-number">FRAME 3</span><span class="match-state-tag is-completed">Completed</span></div>
+                <p class="score-frame-result">Sample Player A won.</p>
+                <p class="score-frame-current-players">Sample Player A · Sample Player B</p>
+                <p class="score-frame-event">Counter Dish · Sample Player A</p>
+              </article>
+            </details>
+          </div>
+        </details>
+
+        <details class="score-frame-group is-upcoming" open>
+          <summary>Upcoming frames · 1</summary>
+          <div class="score-frame-list">
+            <article class="score-frame-card">
+              <div class="score-frame-heading"><span class="score-frame-number">FRAME 5</span><span class="match-state-tag is-scheduled">Scheduled</span></div>
+              <p class="score-frame-current-players is-singles-pair">Sample Player A · Sample Player B</p>
+            </article>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="visual-preview-footer">BREAK DISH Match Centre · Local review page · No account or match data is connected</footer>
+  <script>
+    (() => {
+      const notice = document.getElementById("previewNotice");
+      document.querySelectorAll("[data-visual-control]").forEach((button) => {
+        button.addEventListener("click", () => {
+          notice.textContent = "Preview only — no score changed and no network request was sent.";
+        });
+      });
+
+      const timer = document.getElementById("previewTimer");
+      const startedAt = Date.now() - (12 * 60 + 34) * 1000;
+      const updateTimer = () => {
+        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+        const hours = String(Math.floor(elapsed / 3600)).padStart(2, "0");
+        const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0");
+        const seconds = String(elapsed % 60).padStart(2, "0");
+        const value = `${hours}:${minutes}:${seconds}`;
+        timer.textContent = value;
+        timer.setAttribute("aria-label", `Elapsed sample match time ${value}`);
+      };
+      updateTimer();
+      window.setInterval(updateTimer, 1000);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Server-protected BREAK DISH platform administration overview.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Super Admin Dashboard | BREAK DISH</title>
+  <link rel="stylesheet" href="super-admin.css">
+  <script type="module" src="super-admin.js"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body data-super-admin-page="dashboard">
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+  <div class="preview-shell">
+    <header class="topbar">
+      <a class="brand" href="index.html" aria-label="BREAK DISH home">
+        <img src="assets/break-dish-pool-league-emblem.png" alt="">
+        <span class="brand-copy"><strong>BREAK DISH</strong><small>HOME OF POOL</small></span>
+      </a>
+      <nav class="main-nav" aria-label="Primary site navigation">
+        <a href="index.html">Home</a><a href="my-leagues.html">Leagues</a><a href="competition.html">Competitions</a>
+        <a href="super-admin-players.html">Players</a><a href="player-statistics.html">Rankings</a><a href="index.html#news">News</a>
+      </nav>
+      <div class="topbar-right"><span class="role-chip">Protected platform area</span><span class="profile-chip"><span class="avatar" aria-hidden="true">SA</span><span id="admin-access-label">Server authorization required</span></span></div>
+    </header>
+    <div class="layout reference-layout">
+      <aside class="side-nav reference-sidebar" aria-label="Platform administration">
+        <p class="side-nav-label">PLATFORM</p>
+        <a href="super-admin.html" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span>Dashboard</a>
+        <a href="super-admin-players.html"><span class="side-icon" aria-hidden="true">♙</span>Players</a>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">◫</span>Leagues · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">⌖</span>Venues · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">♜</span>Competitions · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">▤</span>Reports · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">⚑</span>Complaints · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">◇</span>Safeguarding · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">♙</span>Administrators · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">◉</span>System health · unavailable</span>
+        <span class="side-nav-disabled" aria-disabled="true"><span class="side-icon" aria-hidden="true">≋</span>Audit logs · unavailable</span>
+        <div class="side-nav-note"><strong>Read-only phase</strong>Account changes and other administration areas are not enabled.</div>
+      </aside>
+      <main id="main" class="main-content" tabindex="-1">
+        <div class="breadcrumb">BREAK DISH <span aria-hidden="true">/</span> PLATFORM OVERVIEW</div>
+        <div class="page-head reference-page-head" id="overview">
+          <div><h1>Super Admin Dashboard</h1><p>Platform overview, registered accounts and current data availability.</p></div>
+          <div class="page-head-actions"><span class="live-badge">READ ONLY</span><span class="server-check">Access checked by server on each request</span></div>
+        </div>
+        <p id="dashboard-message" class="page-message" role="status" aria-live="polite">Checking your Super Admin access…</p>
+        <section class="kpi-grid dashboard-kpis" aria-label="Platform account totals">
+          <article class="kpi"><span class="kpi-icon" aria-hidden="true">♟</span><div id="account-count" class="kpi-value" aria-live="polite">—</div><div class="kpi-label">Registered Accounts</div></article>
+          <article class="kpi"><span class="kpi-icon" aria-hidden="true">♙</span><div id="profile-count" class="kpi-value" aria-live="polite">—</div><div class="kpi-label">Player Profiles</div></article>
+          <article class="kpi"><span class="kpi-icon" aria-hidden="true">◎</span><div id="unlinked-count" class="kpi-value" aria-live="polite">—</div><div class="kpi-label">Accounts Without Profile</div></article>
+          <article class="kpi"><span class="kpi-icon" aria-hidden="true">✉</span><div class="kpi-value unavailable-value">Unavailable</div><div class="kpi-label">Email Verification</div></article>
+          <article class="kpi"><span class="kpi-icon" aria-hidden="true">⌛</span><div class="kpi-value unavailable-value">Not configured</div><div class="kpi-label">Pending Approvals</div></article>
+        </section>
+        <div class="dashboard-grid reference-dashboard-grid">
+          <section class="panel" aria-labelledby="activity-title">
+            <div class="panel-topline"></div>
+            <div class="panel-heading"><div><h2 id="activity-title">♙ Platform Activity</h2><p>No activity series is available to this read model.</p></div><span class="unavailable-badge">UNAVAILABLE</span></div>
+            <div class="honest-empty" role="status"><span class="empty-mark" aria-hidden="true">—</span><strong>Activity history is not connected</strong><p>No registration or platform activity chart is shown.</p></div>
+          </section>
+          <section class="panel" aria-labelledby="registration-title">
+            <div class="panel-topline"></div>
+            <div class="panel-heading"><div><h2 id="registration-title">♙ New Registrations</h2><p>Registration dates are not available to the API read role.</p></div><span class="unavailable-badge">UNAVAILABLE</span></div>
+            <div class="honest-empty compact-empty" role="status"><span class="empty-mark" aria-hidden="true">—</span><strong>Registration activity unavailable</strong><p>No dates or sample accounts are displayed.</p></div>
+          </section>
+          <section class="panel" aria-labelledby="alerts-title">
+            <div class="panel-topline"></div>
+            <div class="panel-heading"><div><h2 id="alerts-title">⚑ Soft-Test Error Reports</h2><p>Safe, owner-visible reports from the current API process.</p></div><button class="mini-button" type="button" data-refresh-test-errors>Refresh</button></div>
+            <p class="error-reports-status" data-test-errors-status role="status" aria-live="polite">Checking report access…</p>
+            <ol class="error-report-list" data-test-error-reports aria-label="Recent soft-test error reports"></ol>
+            <p class="error-report-retention">Reports contain only approved diagnostic categories, are held in API memory for up to 72 hours, and are cleared if the API restarts. Optional owner email alerts are not enabled.</p>
+          </section>
+        </div>
+        <div class="lower-grid reference-lower-grid">
+          <section class="panel" aria-labelledby="oversight-title">
+            <div class="panel-topline"></div>
+            <div class="panel-heading"><div><h2 id="oversight-title">Platform Oversight</h2><p>Sections from the approved Design 9/16 dashboard.</p></div></div>
+            <div class="ops-grid">
+              <article class="ops-card"><strong>Leagues &amp; teams</strong><span>Unavailable</span><small>Read model not connected</small></article>
+              <article class="ops-card"><strong>Fixtures &amp; matches</strong><span>Unavailable</span><small>Read model not connected</small></article>
+              <article class="ops-card"><strong>Tournaments</strong><span>Unavailable</span><small>Read model not connected</small></article>
+              <article class="ops-card"><strong>Scoring review</strong><span>Unavailable</span><small>Read model not connected</small></article>
+            </div>
+            <div class="health-strip" aria-label="System health availability">
+              <div class="health-item unavailable-health"><strong>System health</strong><small>Not connected</small></div>
+              <div class="health-item unavailable-health"><strong>Roles &amp; permissions</strong><small>View not connected</small></div>
+              <div class="health-item unavailable-health"><strong>Audit history</strong><small>Not connected</small></div>
+              <div class="health-item unavailable-health"><strong>Content administration</strong><small>Future phase</small></div>
+            </div>
+          </section>
+          <section class="panel" aria-labelledby="admin-links-title">
+            <div class="panel-topline"></div>
+            <div class="panel-heading"><div><h2 id="admin-links-title">Administration</h2><p>Available pages are read-only in this phase.</p></div></div>
+            <div class="admin-link-list"><a class="admin-link" href="super-admin-players.html"><span><strong>Registered Players</strong><small>Search names and profile-link status</small></span><span aria-hidden="true">→</span></a>
+              <span class="admin-link unavailable-link" aria-disabled="true"><span><strong>Other platform sections</strong><small>Not implemented in this phase</small></span><span aria-hidden="true">—</span></span></div>
+          </section>
+        </div>
+        <footer class="preview-footer"><span><strong>Read-only administration.</strong> Restricted account fields and unsupported platform data are not exposed.</span><span>Design 9/16 · owner approved</span></footer>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
