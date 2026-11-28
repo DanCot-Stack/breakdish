@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="breakdish-local-preview" content="true">
+  <meta name="description" content="Synthetic local preview of administrator-controlled next-season division planning.">
+  <title>Season Transition Preview | BREAK DISH</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="competition-tools.css">
+  <script type="module" src="feature-nav.mjs"></script>
+  <style>
+    .transition-preview { width: min(1180px, calc(100% - 32px)); margin: 0 auto; padding: 42px 0 88px; }
+    .transition-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .65fr); gap: 24px; align-items: end; padding-bottom: 28px; border-bottom: 1px solid var(--line); }
+    .transition-hero h1 { margin: 8px 0; font: 800 clamp(42px, 7vw, 76px)/.95 "Barlow Condensed", Impact, sans-serif; }
+    .transition-hero h1 em { color: var(--gold); font-style: normal; }
+    .transition-hero p, .transition-muted { color: var(--muted); }
+    .transition-section { margin-top: 24px; padding: clamp(16px, 3vw, 26px); border: 1px solid var(--line); background: var(--panel); }
+    .transition-section h2 { margin-top: 0; }
+    .transition-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+    .transition-division { padding: 14px; border: 1px solid var(--line); background: var(--panel-raised); }
+    .transition-division h3 { margin: 0 0 8px; color: var(--gold-light); }
+    .transition-division ol { padding-left: 22px; margin-bottom: 0; }
+    .transition-division li { padding: 4px 0; }
+    .transition-config-row, .transition-team-row { display: grid; grid-template-columns: minmax(115px, .7fr) minmax(150px, 1.2fr) repeat(3, minmax(105px, .65fr)); gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .transition-team-row { grid-template-columns: minmax(160px, 1.3fr) minmax(90px, .5fr) minmax(210px, 1fr); }
+    .transition-config-row input, .transition-team-row select, .transition-new-team input { width: 100%; min-height: 42px; padding: 8px 10px; }
+    .transition-config-row label, .transition-team-row label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+    .transition-team-name strong, .transition-team-name small { display: block; }
+    .transition-team-name small { margin-top: 3px; color: var(--muted); }
+    .transition-new-team { display: grid; grid-template-columns: minmax(180px, 1fr) auto auto auto; gap: 12px; align-items: end; margin-top: 16px; }
+    .transition-new-team label { display: grid; gap: 5px; }
+    .transition-check { display: flex !important; grid-template-columns: auto 1fr; align-items: center; gap: 7px !important; min-height: 42px; color: var(--cream) !important; }
+    .transition-check input { width: 18px; min-height: 18px; }
+    .transition-preview-status { min-height: 28px; color: var(--gold-light); }
+    .transition-pill { display: inline-block; margin-left: 6px; padding: 3px 7px; border: 1px solid var(--line); color: var(--gold-light); font-size: 11px; text-transform: uppercase; }
+    .transition-warning { margin: 20px 0 0; padding: 14px; border-left: 4px solid var(--wine-bright); background: rgba(138, 35, 57, .14); }
+    .transition-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+    .transition-actions button { min-height: 46px; }
+    .transition-actions button:disabled { opacity: .6; cursor: not-allowed; }
+    .transition-table-wrap { overflow-x: auto; }
+    .transition-review table { width: 100%; border-collapse: collapse; }
+    .transition-review th, .transition-review td { padding: 9px; text-align: left; border-bottom: 1px solid var(--line); }
+    .transition-review th { color: var(--gold-light); }
+    @media (max-width: 720px) {
+      .transition-hero { grid-template-columns: 1fr; }
+      .transition-config-row { grid-template-columns: 1fr 1fr; }
+      .transition-team-row { grid-template-columns: 1fr; }
+      .transition-new-team { grid-template-columns: 1fr 1fr; }
+      .transition-new-team > label:first-child { grid-column: 1 / -1; }
+    }
+  </style>
+  <script type="module" src="season-transition-preview.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="BREAK DISH home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a>
+    <div class="header-controls"><div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html">Venue Finder</a><a href="my-leagues.html" aria-current="page">My Leagues</a><a href="standings.html">League Tables</a><a href="live-matches.html">Live Matches</a><a href="historic-results.html">Results</a></nav>
+  </header>
+  <main id="main" class="transition-preview">
+    <section class="transition-hero" aria-labelledby="page-title">
+      <div><div class="feature-eyebrow">BREAK DISH / LEAGUE OPERATIONS</div><h1 id="page-title">NEXT SEASON<br><em>DIVISION PLAN.</em></h1><p>Review final tables, make explicit team-by-team decisions and preview the following season's divisions.</p></div>
+      <div><span class="status-pill">Local planning preview</span><p>Custom division names are supported. Division order is an explicit planning input; standings never automatically assign teams.</p></div>
+    </section>
+    <aside class="local-only-notice" role="note"><strong>SYNTHETIC PREVIEW — NOTHING IS SAVED OR PUBLISHED</strong>All league, division and team names below are fictional. This page has no account authentication, API, network calls or database connection. Use synthetic decisions only.</aside>
+
+    <section class="transition-section" aria-labelledby="source-title">
+      <h2 id="source-title">COMPLETED SEASON · SYNTHETIC FINAL TABLES</h2>
+      <p class="transition-muted">The overall season is marked completed for this example. Promotion and relegation cannot be planned while the overall season is still active.</p>
+      <div id="source-tables" class="transition-grid"></div>
+    </section>
+
+    <form id="transition-form" class="transition-section" novalidate>
+      <h2>FOLLOWING-SEASON DIVISIONS</h2>
+      <p class="transition-muted">Edit division names, order and optional capacity. Order 1 is the lowest tier for movement labels. These values only describe this local proposal.</p>
+      <div id="division-config"></div>
+      <button id="add-division" class="button button-quiet" type="button">Add custom division</button>
+
+      <h2 style="margin-top:28px">TEAM-BY-TEAM DECISIONS</h2>
+      <p class="transition-muted">Choose a next-season division or explicitly leave the team out. Only eligible teams with approved registration can be assigned. No choice is preselected.</p>
+      <div id="team-decisions"></div>
+      <div class="transition-new-team">
+        <label>New team name <input id="new-team-name" maxlength="100" autocomplete="off" placeholder="Synthetic example only"></label>
+        <label class="transition-check"><input id="new-team-eligible" type="checkbox"> Eligible</label>
+        <label class="transition-check"><input id="new-team-approved" type="checkbox"> Registration approved</label>
+        <button id="add-new-team" class="button button-quiet" type="button">Add candidate</button>
+      </div>
+      <div class="transition-actions"><button class="button button-gold" type="submit">Build allocation preview</button><button id="clear-preview" class="button button-quiet" type="button">Clear proposal</button></div>
+      <p id="transition-status" class="transition-preview-status" role="status" aria-live="polite" aria-atomic="true"></p>
+    </form>
+
+    <section id="proposal" class="transition-section transition-review" aria-labelledby="proposal-title" tabindex="-1" hidden>
+      <h2 id="proposal-title">PROPOSED NEXT-SEASON ALLOCATIONS</h2>
+      <p id="proposal-summary" class="transition-muted"></p>
+      <div id="proposal-divisions" class="transition-grid"></div>
+      <div id="proposal-movements" class="transition-table-wrap"></div>
+      <p class="transition-warning"><strong>Publication is unavailable in this preview.</strong> A real workflow needs authenticated league-owner/admin checks, an additive season-allocation model, transaction/uniqueness protections, registration approval, append-only actor/time/reason audit, review, and an atomic next-season publication API. Completed-season tables and results must remain immutable.</p>
+      <div class="transition-actions"><button class="button button-gold" type="button" disabled aria-describedby="publish-disabled-reason">Confirm and publish — planned</button></div>
+      <p id="publish-disabled-reason" class="transition-muted">This local proposal cannot change league records or publish a season.</p>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="my-leagues.html">My Leagues</a><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html">Venue Finder</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+</body>
+</html>

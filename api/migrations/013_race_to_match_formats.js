@@ -37,10 +37,10 @@ export const up = (pgm) => {
 
     CREATE FUNCTION breakdish_validate_race_frame_count() RETURNS trigger AS $$
     DECLARE format_id uuid;
-    DECLARE target smallint;
-    DECLARE frame_count integer;
-    DECLARE first_frame integer;
-    DECLARE last_frame integer;
+     target smallint;
+     frame_count integer;
+     first_frame integer;
+     last_frame integer;
     BEGIN
       IF TG_TABLE_NAME = 'league_match_format_templates' THEN
         format_id := NEW.id;
@@ -116,16 +116,16 @@ export const up = (pgm) => {
 
     CREATE OR REPLACE FUNCTION breakdish_match_state_transition() RETURNS trigger AS $$
     DECLARE frame_count integer;
-    DECLARE complete_count integer;
-    DECLARE confirmation_count integer;
-    DECLARE open_dispute_count integer;
-    DECLARE latest_resolution timestamptz;
-    DECLARE latest_score_change timestamptz;
-    DECLARE money_ack_count integer;
-    DECLARE race_target smallint;
-    DECLARE side_one_wins integer;
-    DECLARE side_two_wins integer;
-    DECLARE allowed_race_reopen boolean := coalesce(current_setting('breakdish.allow_race_reopen', true) = 'on', false);
+     complete_count integer;
+     confirmation_count integer;
+     open_dispute_count integer;
+     latest_resolution timestamptz;
+     latest_score_change timestamptz;
+     money_ack_count integer;
+     race_target smallint;
+     side_one_wins integer;
+     side_two_wins integer;
+     allowed_race_reopen boolean := coalesce(current_setting('breakdish.allow_race_reopen', true) = 'on', false);
     BEGIN
       IF NEW.status IS DISTINCT FROM OLD.status THEN
         IF NOT (
@@ -234,10 +234,10 @@ export const up = (pgm) => {
 
     CREATE OR REPLACE FUNCTION breakdish_auto_await_confirmation() RETURNS trigger AS $$
     DECLARE total_frames integer;
-    DECLARE completed_frames integer;
-    DECLARE race_target smallint;
-    DECLARE side_one_wins integer;
-    DECLARE side_two_wins integer;
+     completed_frames integer;
+     race_target smallint;
+     side_one_wins integer;
+     side_two_wins integer;
     BEGIN
       IF NEW.status = 'completed' THEN
         SELECT race_to INTO race_target FROM match_format_snapshots WHERE match_id = NEW.match_id;
@@ -266,11 +266,11 @@ export const up = (pgm) => {
 
     CREATE OR REPLACE FUNCTION breakdish_resolve_dispute() RETURNS trigger AS $$
     DECLARE unresolved integer;
-    DECLARE match_row matches%ROWTYPE;
-    DECLARE authorised boolean := false;
-    DECLARE race_target smallint;
-    DECLARE side_one_wins integer;
-    DECLARE side_two_wins integer;
+     match_row matches%ROWTYPE;
+     authorised boolean := false;
+     race_target smallint;
+     side_one_wins integer;
+     side_two_wins integer;
     BEGIN
       SELECT m.* INTO match_row FROM matches m JOIN match_disputes d ON d.match_id = m.id WHERE d.id = NEW.dispute_id FOR UPDATE OF m;
       IF match_row.league_id IS NOT NULL THEN
@@ -314,8 +314,8 @@ export const up = (pgm) => {
 
     CREATE FUNCTION breakdish_race_match_remains_won() RETURNS trigger AS $$
     DECLARE race_target smallint;
-    DECLARE side_one_wins integer;
-    DECLARE side_two_wins integer;
+     side_one_wins integer;
+     side_two_wins integer;
     BEGIN
       SELECT s.race_to INTO race_target FROM match_format_snapshots s WHERE s.match_id = NEW.match_id;
       IF race_target IS NOT NULL AND EXISTS (
@@ -365,12 +365,12 @@ export const down = (pgm) => pgm.sql(`
 
   CREATE OR REPLACE FUNCTION breakdish_match_state_transition() RETURNS trigger AS $$
     DECLARE frame_count integer;
-    DECLARE complete_count integer;
-    DECLARE confirmation_count integer;
-    DECLARE open_dispute_count integer;
-    DECLARE latest_resolution timestamptz;
-    DECLARE latest_score_change timestamptz;
-    DECLARE money_ack_count integer;
+     complete_count integer;
+     confirmation_count integer;
+     open_dispute_count integer;
+     latest_resolution timestamptz;
+     latest_score_change timestamptz;
+     money_ack_count integer;
     BEGIN
       IF NEW.status IS DISTINCT FROM OLD.status THEN
         IF NOT (
@@ -410,7 +410,7 @@ export const down = (pgm) => pgm.sql(`
   $$ LANGUAGE plpgsql;
 
   CREATE OR REPLACE FUNCTION breakdish_auto_await_confirmation() RETURNS trigger AS $$
-    DECLARE total_frames integer; DECLARE completed_frames integer;
+    DECLARE total_frames integer;  completed_frames integer;
     BEGIN
       IF NEW.status = 'completed' THEN
         SELECT count(*), count(*) FILTER (WHERE status = 'completed') INTO total_frames, completed_frames FROM match_frames WHERE match_id = NEW.match_id;
@@ -423,7 +423,7 @@ export const down = (pgm) => pgm.sql(`
   $$ LANGUAGE plpgsql;
 
   CREATE OR REPLACE FUNCTION breakdish_resolve_dispute() RETURNS trigger AS $$
-    DECLARE unresolved integer; DECLARE match_row matches%ROWTYPE; DECLARE authorised boolean := false;
+    DECLARE unresolved integer;  match_row matches%ROWTYPE;  authorised boolean := false;
     BEGIN
       SELECT m.* INTO match_row FROM matches m JOIN match_disputes d ON d.match_id = m.id WHERE d.id = NEW.dispute_id FOR UPDATE OF m;
       IF match_row.league_id IS NOT NULL THEN

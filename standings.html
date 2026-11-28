@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="View published BREAK DISH league standings for Team, Singles and Doubles competitions.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Published Standings | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+  <script type="module" src="standings-page.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="BREAK DISH home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a>
+    <div class="header-controls"><div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="standings.html" aria-current="page">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="player-statistics.html">My Statistics</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
+  </header>
+  <main id="main" class="guide-main" data-standings-page>
+    <section class="guide-hero standings-hero"><div class="section-kicker">BREAK DISH / OFFICIAL TABLES</div><h1>LEAGUE<br><em>STANDINGS.</em></h1><p>Follow published Team, Singles and Doubles League tables. Only tables explicitly published by an authorised organiser are shown.</p></section>
+    <section class="guide-content standings-page-content" aria-labelledby="standings-heading">
+      <div class="section-heading"><div><div class="section-kicker">CURRENT SEASON / VERIFIED RESULTS</div><h2 id="standings-heading">FIND YOUR <span>TABLE.</span></h2></div><p>Points, frame figures and positions are calculated from the competition's published rules and confirmed results.</p></div>
+      <div class="standings-selector">
+        <label for="standings-league">League</label><select id="standings-league" data-standings-league><option value="">Loading public leagues…</option></select>
+        <label for="standings-season">Season</label><select id="standings-season" data-standings-season disabled><option value="">Choose a season</option></select>
+        <label for="standings-format">Competition format</label><select id="standings-format" data-standings-format disabled><option value="">Choose a format</option></select>
+        <p class="form-status" data-standings-status role="status" aria-live="polite" aria-atomic="true">Loading published league tables…</p>
+      </div>
+      <p class="standings-selection-heading" data-standings-selection-heading hidden></p>
+      <div class="standings-page-tabs" role="tablist" aria-label="League sections" data-standings-tabs>
+        <button id="standings-tab-table" type="button" role="tab" aria-selected="true" aria-controls="standings-panel-table" data-standings-tab="table">League Table</button>
+        <button id="standings-tab-fixtures" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-fixtures" data-standings-tab="fixtures" tabindex="-1">Fixtures</button>
+        <button id="standings-tab-results" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-results" data-standings-tab="results" tabindex="-1">Results</button>
+        <button id="standings-tab-teams" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-teams" data-standings-tab="teams" tabindex="-1">Teams</button>
+        <button id="standings-tab-players" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-players" data-standings-tab="players" tabindex="-1">Players</button>
+        <button id="standings-tab-stats" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-stats" data-standings-tab="stats" tabindex="-1">Stats</button>
+        <button id="standings-tab-news" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-news" data-standings-tab="news" tabindex="-1">News</button>
+        <button id="standings-tab-documents" type="button" role="tab" aria-selected="false" aria-controls="standings-panel-documents" data-standings-tab="documents" tabindex="-1">Documents</button>
+      </div>
+      <section id="standings-panel-table" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-table" data-standings-panel="table">
+      <section class="standings-result" data-standings-result hidden aria-label="Published standings">
+        <div class="empty-state-light" data-standings-empty role="status" hidden><h3>No table to display</h3><p>Published standings appear here when available.</p></div>
+        <div data-standings-table></div>
+      </section>
+      </section>
+      <section id="standings-panel-fixtures" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-fixtures" data-standings-panel="fixtures" hidden>
+        <p class="form-status" data-fixtures-status role="status" aria-live="polite">Choose a published league, season and format to view fixtures.</p><div class="league-match-list" data-fixtures-list></div>
+      </section>
+      <section id="standings-panel-results" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-results" data-standings-panel="results" hidden>
+        <p class="form-status" data-results-status role="status" aria-live="polite">Choose a published league, season and format to view results.</p><div class="league-match-list" data-results-list></div>
+      </section>
+      <section id="standings-panel-teams" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-teams" data-standings-panel="teams" hidden>
+        <div class="league-directory-list" data-standings-teams></div>
+      </section>
+      <section id="standings-panel-players" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-players" data-standings-panel="players" hidden>
+        <p class="statistics-explainer">Public player profiles and a privacy-reviewed competition roster endpoint are not available yet. No participant list is inferred from match or standings data.</p>
+      </section>
+      <section id="standings-panel-stats" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-stats" data-standings-panel="stats" hidden>
+        <div class="standings-leaderboard-grid" data-standings-leaderboards></div>
+      </section>
+      <section id="standings-panel-news" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-news" data-standings-panel="news" hidden>
+        <p class="statistics-explainer">League news and announcements will appear here when an authorised publishing source is available.</p>
+      </section>
+      <section id="standings-panel-documents" class="standings-page-panel" role="tabpanel" aria-labelledby="standings-tab-documents" data-standings-panel="documents" hidden>
+        <p class="statistics-explainer">Published league documents are not yet available from the verified public data service.</p>
+      </section>
+      <div class="standings-footnote"><p>Results that are unfinished, disputed or awaiting authorised reconciliation do not appear as final standings. Any table unavailable during a reconciliation is withheld until its source results are valid.</p><a class="text-link" href="historic-results.html">Review historic results <span aria-hidden="true">↗</span></a></div>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="BREAK DISH home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to BREAK DISH.</p><div class="footer-links"><a href="match.html?status=scheduled">Fixtures</a><a href="standings.html">League Tables</a><a href="historic-results.html">Historic Results</a><a href="player-statistics.html">My Statistics</a><a href="join-league.html">Leagues</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+</body>
+</html>

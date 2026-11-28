@@ -29,7 +29,11 @@ function localTestDatabaseUrl(variableName) {
 }
 
 async function readMigrationState(databaseUrl, connectionConfig = { connectionString: databaseUrl }) {
-  const client = new Client(connectionConfig);
+  const client = new Client({
+    ...connectionConfig,
+    ...(process.env.MIGRATION_RUNNER_TEST_PASSWORD
+      ? { password: process.env.MIGRATION_RUNNER_TEST_PASSWORD } : {})
+  });
   try {
     await client.connect();
     const state = await client.query(`
@@ -47,7 +51,11 @@ async function readMigrationState(databaseUrl, connectionConfig = { connectionSt
 }
 
 async function readTestDatabasePreparation(databaseUrl) {
-  const client = new Client({ connectionString: databaseUrl });
+  const client = new Client({
+    connectionString: databaseUrl,
+    ...(process.env.MIGRATION_RUNNER_TEST_PASSWORD
+      ? { password: process.env.MIGRATION_RUNNER_TEST_PASSWORD } : {})
+  });
   try {
     await client.connect();
     const state = await client.query(`

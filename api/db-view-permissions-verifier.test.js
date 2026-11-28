@@ -5,6 +5,7 @@ import {
   collectSummary,
   evaluateVerificationChecks,
   expectedMigrations,
+  isAllowedVerifierTarget,
   matchLifecycleTriggersMatch,
   raceColumnPrivilegesComplete,
   raceToColumnPermissionSummary,
@@ -13,7 +14,8 @@ import {
   raceFormatFunctionsMatch,
   raceFormatTriggersMatch,
   safeReferenceLocation,
-  safeUndefinedReferenceName
+  safeUndefinedReferenceName,
+  verifyViewPermissions
 } from "./db-view-permissions-verifier.mjs";
 import { readFile } from "node:fs/promises";
 import {
@@ -23,6 +25,159 @@ import {
 
 const appliedThrough012 = expectedMigrations("pre013");
 const appliedThrough013 = expectedMigrations("post013");
+
+test("verifier target policy accepts only its exact local disposable database names", () => {
+  const target = (database, host = "127.0.0.1", scheme = "postgresql") =>
+    `${scheme}://postgres@${host}:5432/${database}?sslmode=disable`;
+
+  for (const database of [
+    "breakdish_api_test",
+    "breakdish_pre013_test",
+    "breakdish_post013_test",
+    "breakdish_wrongstate_test"
+  ]) {
+    assert.equal(isAllowedVerifierTarget(target(database), "test"), true, `${database} is an explicit local test target.`);
+  }
+
+  for (const rejected of [
+    target("breakdish"),
+    target("breakdish_api_test_extra"),
+    target("arbitrary_test"),
+    target("breakdish_api_test", "192.0.2.10"),
+    target("breakdish_api_test", "breakdish.example.com"),
+    target("breakdish_api_test", "127.0.0.1", "https"),
+    "not-a-database-url",
+    ""
+  ]) {
+    assert.equal(isAllowedVerifierTarget(rejected, "test"), false, "Unapproved or malformed targets fail closed.");
+  }
+  assert.equal(isAllowedVerifierTarget(target("breakdish_api_test"), "production"), false,
+    "Local test database names are not accepted outside NODE_ENV=test.");
+});
+
+test("the ordinary integration database stays allowlisted and focused databases stay isolated", async () => {
+  const harness = await readFile(new URL("../tools/test-migration-runner-local.ps1", import.meta.url), "utf8");
+  const verifierTarget = (database) => `postgresql://postgres@127.0.0.1:5432/${database}?sslmode=disable`;
+  const databaseSelectionStart = harness.indexOf("$apiDatabaseName = if ($Migration015DiagnosticOnly)");
+  const databaseSelectionEnd = harness.indexOf("$databaseNames = if", databaseSelectionStart);
+  const databaseSelection = harness.slice(databaseSelectionStart, databaseSelectionEnd);
+  assert.match(databaseSelection, /\$apiDatabaseName = if \(\$Migration015DiagnosticOnly\) \{ 'breakdish_migration015_diag_test' \} elseif \(\$StandingsPublicationOnly\) \{ 'breakdish_standings_publish_test' \} elseif \(\$SuperAdminProfileBrowserAcceptanceOnly -or \$SuperAdminRegistrationIntegrationOnly\) \{ 'breakdish_super_admin_profile_browser_test' \} elseif \(\$AccountJourneyOnly -or \$AccountBrowserAcceptanceOnly -or \$SinglesScoreboardVisualReviewOnly\) \{ 'breakdish_account_journey_test' \} elseif \(\$CorePilotScenariosOnly\) \{ 'breakdish_core_pilot_test' \} elseif \(\$SuperAdminProfileAuditOnly\) \{ 'breakdish_super_admin_profile_test' \} else \{ 'breakdish_api_test' \}/,
+    "The ordinary integration target retains its established base database name and older focused selectors retain their own names.");
+  for (const [assignment, label] of [
+    ["if ($GuestOpponentsMigration019IntegrationOnly) { $apiDatabaseName = 'breakdish_guest_opponents_test' }", "Migration 019"],
+    ["if ($migration020Scenario) { $apiDatabaseName = 'breakdish_guest_opponents_020_test' }", "Migration 020"],
+    ["if ($EventEngineMigrations001To025IntegrationOnly) { $apiDatabaseName = 'breakdish_event_engine_025_test' }", "Event Engine 001–025"]
+  ]) {
+    assert.ok(databaseSelection.includes(assignment), `${label} must select its fixed disposable database.`);
+  }
+  const apiUrlStart = harness.indexOf("$apiUrl = if (");
+  const apiUrlEnd = harness.indexOf("$superAdminProfileRoleUrl =", apiUrlStart);
+  const apiUrlSource = harness.slice(apiUrlStart, apiUrlEnd);
+  assert.match(apiUrlSource, /\$Migration015DiagnosticOnly -or \$StandingsPublicationOnly -or \$CorePilotScenariosOnly -or \$AccountJourneyOnly -or \$AccountBrowserAcceptanceOnly -or \$SinglesScoreboardVisualReviewOnly -or \$profileAuditSchemaMode/);
+  assert.match(apiUrlSource, /sslmode=verify-full&sslrootcert=\$caQuery/,
+    "Focused account and migration selectors pin the API target to the run's generated certificate.");
+  assert.match(apiUrlSource, /else \{\s*"postgresql:\/\/postgres@127\.0\.0\.1:\$port\/\$\{apiDatabaseName\}\?sslmode=disable"\s*\}/,
+    "The ordinary local integration URL remains loopback-only and uses the fixed selected database.");
+  assert.equal(isAllowedVerifierTarget(
+    "postgresql://postgres@127.0.0.1:5432/breakdish_api_test?sslmode=disable",
+    "test"
+  ), true);
+  for (const database of [
+    "breakdish_standings_publish_test", "breakdish_migration015_diag_test", "breakdish_guest_opponents_test",
+    "breakdish_guest_opponents_020_test", "breakdish_event_engine_025_test", "breakdish_account_journey_test",
+    "breakdish_core_pilot_test", "breakdish_super_admin_profile_test", "breakdish_super_admin_profile_browser_test"
+  ]) {
+    assert.equal(isAllowedVerifierTarget(verifierTarget(database), "test"), false,
+      `${database} remains isolated from the general view-verifier allowlist.`);
+  }
+});
+
+test("pre-013 target rejection is reported before connection and does not expose URL credentials", async () => {
+  const previous = {
+    nodeEnv: process.env.NODE_ENV,
+    databaseUrl: process.env.DATABASE_URL,
+    apiRole: process.env.API_DATABASE_ROLE,
+    exitCode: process.exitCode
+  };
+  const originalLog = console.log;
+  const sentinel = "synthetic-secret-must-not-be-logged";
+  let output = "";
+  try {
+    process.env.NODE_ENV = "test";
+    process.env.DATABASE_URL = `postgresql://postgres:${sentinel}@127.0.0.1:5432/unapproved_test`;
+    process.env.API_DATABASE_ROLE = "breakdish_api_runtime_test";
+    process.exitCode = 0;
+    console.log = (value) => { output = String(value); };
+    await verifyViewPermissions("pre013");
+  } finally {
+    console.log = originalLog;
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+    if (previous.databaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous.databaseUrl;
+    if (previous.apiRole === undefined) delete process.env.API_DATABASE_ROLE;
+    else process.env.API_DATABASE_ROLE = previous.apiRole;
+    process.exitCode = previous.exitCode;
+  }
+
+  const result = JSON.parse(output);
+  assert.equal(result.success, false);
+  assert.equal(result.failureStage, "pre013");
+  assert.equal(result.phase, "pre013");
+  assert.equal(result.failureCategory, "target");
+  assert.equal(output.includes(sentinel), false, "Target diagnostics never echo URL credentials.");
+
+  const schemaFailure = evaluateVerificationChecks({
+    phase: "pre013",
+    baselineValid: true,
+    migration012Valid: false,
+    migration013Valid: true,
+    lifecycleTriggersValid: true,
+    apiRoleExists: true,
+    viewPermissionsComplete: true,
+    tlsValid: true,
+    readOnly: true,
+    migrationRoleCanApply013: true
+  });
+  assert.equal(schemaFailure.success, false);
+  assert.deepEqual(schemaFailure.failedChecks, ["migration012Schema"]);
+  assert.equal(Object.hasOwn(schemaFailure, "failureCategory"), false,
+    "Connected schema failures remain distinct from pre-connection target rejection.");
+});
+
+test("pre-013 verifier reports missing connection configuration as input failure", async () => {
+  const previous = {
+    nodeEnv: process.env.NODE_ENV,
+    databaseUrl: process.env.DATABASE_URL,
+    apiRole: process.env.API_DATABASE_ROLE,
+    exitCode: process.exitCode
+  };
+  const originalLog = console.log;
+  let output = "";
+  try {
+    process.env.NODE_ENV = "test";
+    delete process.env.DATABASE_URL;
+    process.env.API_DATABASE_ROLE = "breakdish_api_runtime_test";
+    process.exitCode = 0;
+    console.log = (value) => { output = String(value); };
+    await verifyViewPermissions("pre013");
+  } finally {
+    console.log = originalLog;
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous.nodeEnv;
+    if (previous.databaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous.databaseUrl;
+    if (previous.apiRole === undefined) delete process.env.API_DATABASE_ROLE;
+    else process.env.API_DATABASE_ROLE = previous.apiRole;
+    process.exitCode = previous.exitCode;
+  }
+
+  const result = JSON.parse(output);
+  assert.equal(result.success, false);
+  assert.equal(result.failureStage, "pre013");
+  assert.equal(result.phase, "pre013");
+  assert.equal(result.failureCategory, "input");
+});
 
 test("migration 013 preflight requires exactly the verified 001–012 baseline", () => {
   assert.deepEqual(appliedThrough012, APPLICATION_MIGRATIONS_001_012);
@@ -48,6 +203,58 @@ test("migration 013 post-check requires exactly migrations 001–013", () => {
     migration012Applied: true,
     migration013Applied: true
   });
+});
+
+test("server integration checks use the supported pre-013 verifier phase for the 001–012 baseline", async () => {
+  const source = await readFile(new URL("./server.integration.test.js", import.meta.url), "utf8");
+  const phases = [...source.matchAll(/captureViewPermissionVerification\("([^"]+)"/g)]
+    .map(([, phase]) => phase);
+
+  assert.equal(phases.length, 3, "All three verifier calls in the 001–012 permission scenario are covered.");
+  assert.deepEqual(phases, ["pre013", "pre013", "pre013"]);
+  assert.match(source, /The pre-013 verifier accepts the 001–012 schema and API grants/);
+  assert.match(source, /The pre-013 verifier must fail when an API view grant is missing/);
+  assert.doesNotMatch(source, /captureViewPermissionVerification\("(?:pre|post)"/,
+    "The legacy phase aliases are rejected by the verifier and must not be used by integration setup.");
+  assert.match(source, /function safePermissionVerificationSummary\(result\)[\s\S]*?migrationHistoryMatches:[\s\S]*?viewPermissions:/,
+    "A failing verification reports allowlisted baseline and permission predicates for diagnosis.");
+});
+
+test("integration checks the 011 reapply, 012 baseline, pre-013 grants, then applies 013", async () => {
+  const source = await readFile(new URL("./server.integration.test.js", import.meta.url), "utf8");
+  const rollbackStart = source.indexOf('await runLatestApplicationMigration("down", 4);');
+  const raceToAssertion = source.indexOf("const raceToMigration =", rollbackStart);
+  assert.notEqual(rollbackStart, -1);
+  assert.notEqual(raceToAssertion, -1);
+  const sequence = source.slice(rollbackStart, raceToAssertion);
+  const upCalls = [...sequence.matchAll(/await runLatestApplicationMigration\("up"\)/g)]
+    .map((match) => match.index);
+  const reapply011LedgerCheck = sequence.indexOf("const latestAfterReapplying011 =");
+  const migration012LedgerCheck = sequence.indexOf("const latestAtMigration012 =");
+  const initialPre013Check = sequence.indexOf('const pre013Permissions = await captureViewPermissionVerification("pre013"');
+  const missingGrantCheck = sequence.indexOf('const missingGrantVerification = await captureViewPermissionVerification("pre013"');
+  const restoredPre013Check = sequence.indexOf('const restoredPre013Permissions = await captureViewPermissionVerification("pre013"');
+
+  assert.match(source, /async function runLatestApplicationMigration\(direction, count = 1\)[\s\S]*?\n\s*count,/,
+    "Each directed migration call asks node-pg-migrate to run one migration unless an explicit count is passed.");
+  assert.equal(upCalls.length, 3,
+    "The disposable sequence re-applies 011, applies 012, then applies 013 in three distinct one-migration steps.");
+  assert.ok(upCalls[0] < reapply011LedgerCheck, "The first up re-applies 011 and is followed by a ledger assertion for 011.");
+  assert.ok(reapply011LedgerCheck < upCalls[1] && upCalls[1] < migration012LedgerCheck,
+    "The second up applies 012 and is followed by an explicit 012 ledger assertion.");
+  assert.match(sequence, /latestAtMigration012\.rows\[0\]\.name, "012_test_only_practice_matches"/,
+    "The integration path proves migration 012 completed before checking the pre-013 state.");
+  assert.ok(migration012LedgerCheck < initialPre013Check, "The pre-013 verifier runs only after the 012 ledger assertion.");
+  assert.ok(initialPre013Check < missingGrantCheck && missingGrantCheck < restoredPre013Check,
+    "Positive, missing-grant and restored-grant pre-013 checks run in order.");
+  assert.ok(restoredPre013Check < upCalls[2], "Migration 013 is not applied until the restored pre-013 check passes.");
+});
+
+test("pre-013 verification requires Race-to columns and migration-owned objects to be absent", async () => {
+  const source = await readFile(new URL("./db-view-permissions-verifier.mjs", import.meta.url), "utf8");
+  assert.match(source, /const columnsAbsent = \[\.\.\.expectedColumnSet\]\.every\(\(key\) => !actualColumnSet\.has\(key\)\)/);
+  assert.match(source, /const raceObjectsAbsent = columnsAbsent && constraints\.rows\.length === 0 && triggers\.rows\.length === 0 &&/);
+  assert.match(source, /phase === "pre013"\s*\?\s*raceSchema\.columnsAbsent && raceSchema\.raceObjectsAbsent && migrationRole\.canApply013/);
 });
 
 test("preflight rejects migration 013 already applied, skipped history, and unexpected entries", () => {
@@ -259,13 +466,19 @@ test("local PostgreSQL harness separates verifier contracts and retains sanitize
   assert.match(source, /verify-db-view-permissions-post013\.mjs/);
   assert.match(source, /releaseToolDiagnostic = \[ordered\]@\{/);
   assert.match(source, /migrationRoleChecks = if \(\$json\.PSObject\.Properties\.Name -contains "migrationRoleChecks"\)/);
-  assert.match(source, /failedChecks = if \(\$json\.PSObject\.Properties\.Name -contains "failedChecks"\)/);
+  assert.match(source, /failedChecks = if \(\$ScriptName -eq 'verify-db-readonly\.mjs'\) \{ \$readOnlyFailedChecks \} elseif \(\$json\.PSObject\.Properties\.Name -contains "failedChecks"\)/);
   assert.match(source, /failureCategory = if \(\$json\.PSObject\.Properties\.Name -contains "failureCategory"\)/);
   assert.match(source, /verifierErrorKind = if \(\$json\.PSObject\.Properties\.Name -contains "errorKind"\)/);
   assert.match(source, /verifierUndefinedReference = if \(\$json\.PSObject\.Properties\.Name -contains "undefinedReference"\)/);
   assert.match(source, /verifierSourceFile = if \(\$json\.PSObject\.Properties\.Name -contains "sourceFile"\)/);
   assert.match(source, /verifierSourceFunction = if \(\$json\.PSObject\.Properties\.Name -contains "sourceFunction"\)/);
   assert.match(source, /verifierSourceLine = if \(\$json\.PSObject\.Properties\.Name -contains "sourceLine"\)/);
+  assert.match(source, /result = 'summary-validation-failed'/);
+  assert.match(source, /validationStage = if \(\$ScriptName -eq 'verify-db-readonly\.mjs'\)/);
+  assert.match(source, /errorKind = Get-BreakDishHarnessSafeExceptionKind -ErrorRecord \$_/);
+  assert.doesNotMatch(source.slice(source.indexOf("result = 'summary-validation-failed'"), source.indexOf("if ($ExpectedSuccess)")),
+    /Exception\.Message|\$_\.ToString\(\)|StandardOutput|StandardError/,
+    "Unexpected verifier-summary exceptions are classified without exposing raw details.");
   assert.match(source, /\$result\.StandardOutput\.Contains\(\$DatabaseUrl\)/);
   assert.match(source, /\$result\.StandardOutput\.Contains\(\$ApiRole\)/);
 });
@@ -275,9 +488,11 @@ test("release-tools-only harness exercises release checks without running the ap
   const toolReadme = await readFile(new URL("../tools/README.md", import.meta.url), "utf8");
   const readonlyVerifier = await readFile(new URL("./verify-db-readonly.mjs", import.meta.url), "utf8");
   assert.match(source, /\[switch\]\s+\$ReleaseToolsOnly/);
-  assert.match(source, /-ReleaseToolsOnly:\$ReleaseToolsOnly/);
+  assert.match(source, /\$childArguments = @\('-NoLogo', '-NoProfile', '-File', \$PSCommandPath, '-InternalChild'/);
+  assert.match(source, /if \(\$ReleaseToolsOnly\) \{ \$childArguments \+= '-ReleaseToolsOnly' \}/,
+    "The Windows PowerShell 5.1 wrapper forwards ReleaseToolsOnly only when selected.");
   assert.match(source, /releaseToolsOnly = \[bool\] \$ReleaseToolsOnly/);
-  assert.match(source, /Choose either the verifier summary probe or release-tools-only mode/);
+  assert.match(source, /Choose one local test mode at a time/);
   assert.match(source, /Reject missing migration 012 from the pre-013 read-only verifier/);
   assert.match(source, /Reject unexpected migration from the pre-013 read-only verifier/);
   assert.match(source, /Reject incomplete schema from the pre-013 read-only verifier/);
@@ -296,18 +511,27 @@ test("release-tools-only harness exercises release checks without running the ap
 test("local backup-helper checks cover archive, non-overwrite and sanitized failure cleanup", async () => {
   const harness = await readFile(new URL("../tools/test-migration-runner-local.ps1", import.meta.url), "utf8");
   const backup = await readFile(new URL("../tools/backup-production.ps1", import.meta.url), "utf8");
-  assert.match(harness, /local-backup-helper-test/);
-  assert.match(harness, /archiveVerified -ne \$true/);
-  assert.match(harness, /existing file in its output root/);
-  assert.match(harness, /safeCategory -ne "authentication"/);
-  assert.match(harness, /failedOutputRemoved -ne \$true/);
-  assert.match(backup, /breakdish_pgdump_backup_test/);
-  assert.match(backup, /localTarget = .*breakdish_pgdump_backup_test/);
-  assert.match(backup, /renderHostMatched/);
-  assert.match(backup, /run-folder-unique/);
-  assert.match(backup, /backup-file-unique/);
-  assert.match(backup, /@\('--list'/);
-  assert.match(backup, /Clear-BreakDishCredentialEnvironment/);
+  const expectSource = (source, pattern, description) => {
+    assert.ok(pattern.test(source), `${description} is present in its source.`);
+  };
+  expectSource(harness, /local-backup-helper-test/, "Local backup-helper test stage");
+  expectSource(harness, /archiveVerified -ne \$true/, "Archive verification assertion");
+  expectSource(harness, /existing file in its output root/, "Existing-output preservation assertion");
+  expectSource(harness, /safeCategory -ne "authentication"/, "Sanitized authentication-failure assertion");
+  expectSource(harness, /failedOutputRemoved -ne \$true/, "Failed archive cleanup assertion");
+  expectSource(backup, /\$script:targetChecks\.databaseNameMatched = \$databaseName -eq 'breakdish_pgdump_backup_test'/,
+    "Exact disposable database-name check");
+  expectSource(backup, /\$localTarget = \$uri\.DnsSafeHost -eq '127\.0\.0\.1' -and \$script:targetChecks\.databaseNameMatched/,
+    "Loopback target composed from the verified database-name check");
+  expectSource(backup, /if \(-not \$protocolValid -or -not \$localTarget -or -not \$localSslQueryAccepted/,
+    "Reject-on-mismatch condition for the local-only target");
+  expectSource(backup, /renderHostMatched/, "Production Render-host check");
+  expectSource(backup, /run-folder-unique/, "Unique run-folder check");
+  expectSource(backup, /backup-file-unique/, "Non-overwrite archive check");
+  expectSource(backup, /Invoke-BreakDishNativeProcess -Executable \$pgRestore -Arguments @\('--list',/,
+    "Post-creation archive-list verification");
+  expectSource(backup, /Clear-BreakDishCredentialEnvironment/,
+    "Credential environment cleanup");
 });
 
 test("aggregate summary checks identify the failing data group without logging its rows", async () => {

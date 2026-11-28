@@ -2,27 +2,50 @@ const menuButton = document.querySelector(".menu-toggle");
 const nav = document.querySelector("#primary-nav");
 
 if (menuButton && nav) {
+  const setMenuState = (expanded) => {
+    menuButton.setAttribute("aria-expanded", String(expanded));
+    menuButton.setAttribute("aria-label", expanded ? "Close navigation" : "Open navigation");
+    nav.classList.toggle("is-open", expanded);
+  };
+  const restoreMenuFocus = () => {
+    const opener = window.__breakDishMenuOpener;
+    window.__breakDishMenuOpener = null;
+    window.requestAnimationFrame(() => {
+      if (opener?.isConnected) opener.focus();
+      else menuButton.focus();
+    });
+  };
+  const focusFirstMenuItem = () => {
+    window.requestAnimationFrame(() => {
+      const first = [...nav.querySelectorAll("a[href], summary")]
+        .find((element) => !element.closest("[hidden]") && element.getClientRects().length > 0);
+      (first || menuButton).focus();
+    });
+  };
+
   menuButton.addEventListener("click", () => {
     const expanded = menuButton.getAttribute("aria-expanded") === "true";
-    menuButton.setAttribute("aria-expanded", String(!expanded));
-    menuButton.setAttribute("aria-label", expanded ? "Open navigation" : "Close navigation");
-    nav.classList.toggle("is-open", !expanded);
+    if (expanded) {
+      setMenuState(false);
+      restoreMenuFocus();
+      return;
+    }
+    window.__breakDishMenuOpener ||= menuButton;
+    setMenuState(true);
+    focusFirstMenuItem();
   });
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || menuButton.getAttribute("aria-expanded") !== "true") return;
-    nav.classList.remove("is-open");
-    menuButton.setAttribute("aria-expanded", "false");
-    menuButton.setAttribute("aria-label", "Open navigation");
-    menuButton.focus();
+    setMenuState(false);
+    restoreMenuFocus();
   });
 
   document.addEventListener("pointerdown", (event) => {
     if (menuButton.getAttribute("aria-expanded") !== "true") return;
-    if (nav.contains(event.target) || menuButton.contains(event.target)) return;
-    nav.classList.remove("is-open");
-    menuButton.setAttribute("aria-expanded", "false");
-    menuButton.setAttribute("aria-label", "Open navigation");
+    if (nav.contains(event.target) || menuButton.contains(event.target) || event.target.closest?.(".mobile-bottom-nav-more")) return;
+    setMenuState(false);
+    window.__breakDishMenuOpener = null;
   });
 
   nav.addEventListener("click", (event) => {
@@ -129,7 +152,23 @@ if (contactForm && formStatus) {
 }
 
 function getApiBaseUrl() {
-  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) return "http://localhost:3001";
+  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+    const isolatedApi = document.querySelector('meta[name="breakdish-local-test-api-url"]')?.content.trim();
+    if (isolatedApi) {
+      const guardedMode = document.documentElement.dataset.breakdishAccountBrowserMode === "isolated";
+      let apiUrl;
+      try { apiUrl = new URL(isolatedApi); } catch { throw new Error("The isolated local API URL is invalid."); }
+      const port = Number(apiUrl.port);
+      if (!guardedMode || apiUrl.protocol !== "http:" || apiUrl.hostname !== "127.0.0.1" ||
+          !Number.isInteger(port) || port < 1024 || port > 65535 ||
+          [3001, 5500, 5501, 50479].includes(port) || apiUrl.pathname !== "/" ||
+          apiUrl.search || apiUrl.hash || apiUrl.username || apiUrl.password) {
+        throw new Error("The isolated local API target was rejected.");
+      }
+      return apiUrl.origin;
+    }
+    return "http://127.0.0.1:3001";
+  }
 
   const configured = document.querySelector('meta[name="breakdish-api-url"]')?.content.trim();
   if (configured) return configured.replace(/\/$/, "");
@@ -137,13 +176,54 @@ function getApiBaseUrl() {
   throw new Error("The BREAK DISH API URL has not been configured for this website.");
 }
 
+const apiRequestErrorsHandled = new WeakSet();
+const mutatingApiMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+window.__breakDishHandledApiErrors = apiRequestErrorsHandled;
+const softTestErrorReporterReady = import("./soft-test-error-reporting.mjs")
+  .then(({ installSoftTestErrorReporting }) => installSoftTestErrorReporting({
+    documentRef: document,
+    windowRef: window,
+    fetchImpl: window.fetch.bind(window),
+    getApiBaseUrl,
+    handledErrors: apiRequestErrorsHandled
+  }))
+  .catch(() => null);
+
 async function apiRequest(path, options = {}) {
+  const localStaticReview = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+    && new URLSearchParams(window.location.search).get("static-review") === "1"
+    && (document.body?.classList.contains("public-home-body") ||
+      document.body?.dataset?.breakdishLocalStaticPreview === "player-profile");
+  const localFeaturePreview = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+    && document.querySelector('meta[name="breakdish-local-preview"]')?.content.trim() === "true";
+  if (localStaticReview) {
+    return { response: { ok: false, status: 503 }, payload: { error: "Local static visual review; API requests are disabled." } };
+  }
+  if (localFeaturePreview) {
+    return { response: { ok: false, status: 503 }, payload: { error: "Local feature preview; API requests are disabled." } };
+  }
   const { credentials = "include", ...requestOptions } = options;
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...requestOptions,
-    credentials,
-    headers: { ...(requestOptions.headers || {}) }
-  });
+  const method = typeof requestOptions.method === "string" ? requestOptions.method : "GET";
+  let response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...requestOptions,
+      credentials,
+      headers: { ...(requestOptions.headers || {}) }
+    });
+  } catch (error) {
+    if (error && typeof error === "object") {
+      apiRequestErrorsHandled.add(error);
+      if (mutatingApiMethods.has(method.toUpperCase())) {
+        try { error.breakDishActionOutcomeUnknown = true; } catch { /* Keep the original fetch error intact. */ }
+      }
+    }
+    void softTestErrorReporterReady.then((reporter) => reporter?.reportApiFailure({ path, method, networkFailure: true, error }));
+    throw error;
+  }
+  if (!response.ok) {
+    void softTestErrorReporterReady.then((reporter) => reporter?.reportApiFailure({ path, method, status: response.status }));
+  }
   const payload = await response.json().catch(() => ({}));
   return { response, payload };
 }
@@ -151,13 +231,13 @@ async function apiRequest(path, options = {}) {
 window.BreakDishApi = Object.freeze({ request: apiRequest });
 
 function getSafeNextPage(candidate) {
-  const fallback = "account.html";
+  const fallback = "player-statistics.html";
   if (typeof candidate !== "string" || !candidate.trim()) return fallback;
 
   try {
     const destination = new URL(candidate, window.location.href);
     const page = destination.pathname.split("/").pop();
-    const allowedPages = new Set(["account.html", "join-league.html", "create-league.html", "competition.html", "my-leagues.html", "admin.html"]);
+    const allowedPages = new Set(["account.html", "player-statistics.html", "join-league.html", "create-league.html", "competition.html", "my-leagues.html", "admin.html"]);
     if (destination.origin !== window.location.origin || !allowedPages.has(page)) return fallback;
     return `${page}${destination.search}${destination.hash}`;
   } catch {
@@ -184,10 +264,12 @@ async function updateAccountNavigation() {
   try {
     const { response } = await apiRequest("/api/me");
     const signedIn = response.ok;
+    document.documentElement.dataset.accountSignedIn = String(signedIn);
     if (loginLink) loginLink.hidden = signedIn;
     if (signupLink) signupLink.hidden = signedIn;
     if (mobileAccountSection) mobileAccountSection.hidden = !signedIn;
-    if (mobileAccountLink && window.location.pathname.endsWith("/account.html")) mobileAccountLink.setAttribute("aria-current", "page");
+    if (mobileAccountLink) mobileAccountLink.href = "player-statistics.html";
+    if (mobileAccountLink && window.location.pathname.endsWith("/player-statistics.html")) mobileAccountLink.setAttribute("aria-current", "page");
     else mobileAccountLink?.removeAttribute("aria-current");
 
     if (signedIn) {
@@ -206,12 +288,13 @@ async function updateAccountNavigation() {
     let accountLink = accountActions.querySelector("[data-nav-account]");
     if (signedIn && !accountLink) {
       accountLink = createTextElement("a", "header-login", "My Account");
-      accountLink.href = "account.html";
+      accountLink.href = "player-statistics.html";
       accountLink.dataset.navAccount = "";
-      if (window.location.pathname.endsWith("/account.html")) accountLink.setAttribute("aria-current", "page");
+      if (window.location.pathname.endsWith("/player-statistics.html")) accountLink.setAttribute("aria-current", "page");
       accountActions.insertBefore(accountLink, loginLink || accountActions.firstChild);
     }
     if (accountLink) accountLink.hidden = !signedIn;
+    window.dispatchEvent(new CustomEvent("breakdish:account-navigation", { detail: { signedIn } }));
   } catch {
     // Leave the standard sign-in links available when the API cannot be reached.
   }
@@ -238,27 +321,40 @@ document.querySelectorAll("[data-auth-form]").forEach((form) => {
   password?.addEventListener("input", validateConfirmation);
   confirmation?.addEventListener("input", validateConfirmation);
 
-  const switchLink = form.querySelector(".member-switch a");
+  const switchLink = form.querySelector("[data-auth-switch]");
   if (switchLink) {
     const destination = kind === "signup" ? "login.html" : "signup.html";
     const nextPage = getSafeNextPage(new URLSearchParams(window.location.search).get("next"));
     switchLink.href = `${destination}?next=${encodeURIComponent(nextPage)}`;
   }
 
-  if (kind === "login" && new URLSearchParams(window.location.search).get("signed-out") === "1") {
-    setStatus(status, "You have been signed out.", "success");
+  if (kind === "login") {
+    const loginQuery = new URLSearchParams(window.location.search);
+    if (loginQuery.has("error")) {
+      setStatus(status, "We couldn't verify that link. It may have expired or already been used. Request a new link or contact the BREAK DISH owner for help.", "error");
+    } else if (loginQuery.get("email-verified") === "1") {
+      setStatus(status, "Your email is verified. Please log in to continue.", "success");
+    } else if (loginQuery.get("signed-out") === "1") {
+      setStatus(status, "You have been signed out.", "success");
+    }
   }
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     validateConfirmation();
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity()) {
+      setStatus(status, "Please complete the required fields and make sure both passwords match.", "error");
+      return;
+    }
 
     const values = new FormData(form);
     const payload = kind === "signup"
-      ? { name: values.get("name").trim(), email: values.get("email").trim(), password: values.get("password"), callbackURL: window.location.origin + "/" }
+      ? { name: values.get("name").trim(), email: values.get("email").trim(), password: values.get("password"), callbackURL: window.location.origin + "/login.html?email-verified=1" }
       : { email: values.get("email").trim(), password: values.get("password"), rememberMe: form.elements.namedItem("rememberMe")?.checked === true };
     const originalText = submitButton?.textContent;
+    let authSubmissionLocked = false;
+    let signupRequestAccepted = false;
+    let authOutcomeUnknown = false;
     if (submitButton) {
       submitButton.disabled = true;
       submitButton.textContent = kind === "signup" ? "Creating account…" : "Signing in…";
@@ -273,22 +369,29 @@ document.querySelectorAll("[data-auth-form]").forEach((form) => {
         body: JSON.stringify(payload)
       });
       if (!response.ok) {
+        if (response.status >= 500) authOutcomeUnknown = true;
         let message = "We couldn't complete that request. Please try again.";
         if (response.status === 429) message = "Too many attempts. Please wait a little before trying again.";
         else if (kind === "login" && response.status < 500) message = "We couldn't sign you in. Check your email and password, then try again.";
-        else if (kind === "signup" && response.status === 409) message = "An account with that email may already exist. Try logging in.";
+        else if (kind === "signup" && response.status < 500) message = "We couldn't complete registration. Check your details and try again, or sign in.";
         else if (typeof result.message === "string" && response.status < 500) message = result.message;
         else if (typeof result.error?.message === "string" && response.status < 500) message = result.error.message;
         throw new Error(message);
       }
 
       if (kind === "signup") {
+        signupRequestAccepted = true;
         const { response: sessionResponse } = await apiRequest("/api/me");
-        if (!sessionResponse.ok) {
+        if (sessionResponse.status === 401) {
           password.value = "";
           if (confirmation) confirmation.value = "";
-          setStatus(status, "Your account request was accepted. Check your email for a verification link, then log in.", "success");
+          authSubmissionLocked = true;
+          if (submitButton) submitButton.textContent = "Request received";
+          setStatus(status, "Your request was received. Sign-in requires a verified email address. If verification instructions do not arrive, contact BREAK DISH support. This message does not confirm account creation or email delivery. Do not submit registration again unless support confirms it did not complete.", "pending");
           return;
+        }
+        if (!sessionResponse.ok) {
+          throw new Error("We couldn't verify your sign-in status. Please try logging in again shortly.");
         }
       }
 
@@ -296,17 +399,43 @@ document.querySelectorAll("[data-auth-form]").forEach((form) => {
       const requestedPage = new URLSearchParams(window.location.search).get("next");
       window.location.assign(getSafeNextPage(requestedPage));
     } catch (error) {
-      setStatus(status, error instanceof TypeError
-        ? "We couldn't reach the account service. Your details are still here; please try again."
-        : error.message, "error");
+      if (error instanceof TypeError || error?.breakDishActionOutcomeUnknown === true) authOutcomeUnknown = true;
+      if (kind === "signup" && (authOutcomeUnknown || signupRequestAccepted)) {
+        authSubmissionLocked = true;
+        if (submitButton) submitButton.textContent = "Status unknown — do not retry";
+        setStatus(status, signupRequestAccepted
+          ? "Your registration request was accepted, but we couldn't confirm the account status. Do not submit registration again. Check for verification instructions and contact the BREAK DISH owner if the status remains unclear."
+          : "We couldn't confirm whether registration completed. Do not submit it again until its status is checked. Take a screenshot of the BREAK DISH error notice and send it to the owner.", "error");
+      } else if (kind === "login" && authOutcomeUnknown) {
+        authSubmissionLocked = true;
+        if (submitButton) submitButton.textContent = "Status unknown — do not retry";
+        setStatus(status, "We couldn't confirm whether sign-in completed. Do not submit the form again yet. Refresh to check your session, then contact the BREAK DISH owner if the status remains unclear.", "error");
+      } else {
+        setStatus(status, error instanceof TypeError
+          ? "We couldn't reach the account service. Please check your connection and try again."
+          : error.message, "error");
+      }
     } finally {
-      if (submitButton) {
+      if (submitButton && !authSubmissionLocked) {
         submitButton.disabled = false;
         submitButton.textContent = originalText;
       }
     }
   });
 });
+
+const signupNameInput = document.querySelector("#signup-name");
+if (signupNameInput) {
+  const signupProfilePreviewName = document.querySelector("[data-signup-profile-preview-name]");
+  const signupNameDisplayPreview = document.querySelector("[data-signup-name-display-preview]");
+  const updateSignupNamePreview = () => {
+    const name = signupNameInput.value.trim();
+    if (signupProfilePreviewName) signupProfilePreviewName.textContent = name || "Your profile starts here";
+    if (signupNameDisplayPreview) signupNameDisplayPreview.textContent = name || "Your name will appear after registration";
+  };
+  signupNameInput.addEventListener("input", updateSignupNamePreview);
+  updateSignupNamePreview();
+}
 
 const accountPage = document.querySelector("[data-account-page]");
 if (accountPage) {
@@ -576,9 +705,31 @@ const leagueManagement = document.querySelector("[data-league-management]");
 
 if (createLeagueForm) {
   const status = createLeagueForm.querySelector("[data-league-create-status]");
+  const setupLink = createLeagueForm.querySelector("[data-league-setup-link]");
+  const updateCreateLeagueAccessMessage = (signedIn) => {
+    if (!status || status.dataset.state) return;
+    status.textContent = signedIn
+      ? "You're signed in. The server will assign your account as the active league owner when creation succeeds."
+      : "Sign in to create a league. The server will assign your account as the active owner.";
+  };
+  window.addEventListener("breakdish:account-navigation", (event) => {
+    if (typeof event.detail?.signedIn === "boolean") {
+      updateCreateLeagueAccessMessage(event.detail.signedIn);
+    }
+  });
+  const checkedAccountState = document.documentElement.dataset.accountSignedIn;
+  if (checkedAccountState === "true" || checkedAccountState === "false") {
+    updateCreateLeagueAccessMessage(checkedAccountState === "true");
+  }
+
   createLeagueForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!createLeagueForm.reportValidity()) return;
+    if (setupLink) {
+      setupLink.hidden = true;
+      setupLink.removeAttribute("href");
+      setupLink.textContent = "";
+    }
     const button = createLeagueForm.querySelector("[type='submit']");
     const originalText = button.innerHTML;
     const fields = new FormData(createLeagueForm);
@@ -602,8 +753,25 @@ if (createLeagueForm) {
         return;
       }
       if (!response.ok) throw new Error(payload.error || "We couldn't create the league. Please try again.");
+      const createdLeague = payload?.league;
+      const ownerMembership = payload?.membership;
+      if (typeof createdLeague?.id !== "string" || !createdLeague.id.trim()
+        || typeof createdLeague.name !== "string" || !createdLeague.name.trim()) {
+        setStatus(status, "The server accepted the request but did not return a usable league reference. Check Your Leagues before trying again.", "error");
+        return;
+      }
+      if (ownerMembership?.leagueId !== createdLeague.id || ownerMembership.role !== "owner" || ownerMembership.status !== "active") {
+        setStatus(status, `${createdLeague.name} was created, but active owner access was not confirmed. Check Your Leagues before trying again.`, "error");
+        return;
+      }
       createLeagueForm.reset();
-      setStatus(status, `${payload.league.name} was created. You are its active owner.`, "success");
+      setStatus(status, `${createdLeague.name} was created. You are its active owner. Continue setup in the league management area.`, "success");
+      if (setupLink) {
+        setupLink.href = `competition.html?id=${encodeURIComponent(createdLeague.id)}`;
+        setupLink.textContent = `Continue setup for ${createdLeague.name}`;
+        setupLink.hidden = false;
+        setupLink.focus();
+      }
       await loadLeagueManagement();
     } catch (error) {
       setStatus(status, error instanceof TypeError
@@ -858,7 +1026,10 @@ if (competitionPage) {
   const seasonsContainer = competitionPage.querySelector("[data-season-list]");
   const title = competitionPage.querySelector("[data-competition-title]");
   const description = competitionPage.querySelector("[data-competition-description]");
-  const leagueId = new URLSearchParams(window.location.search).get("id");
+  const competitionSearch = new URLSearchParams(window.location.search);
+  const leagueId = competitionSearch.get("id");
+  const singlesFixtureSetup = competitionSearch.get("fixtureType") === "singles_league";
+  let singlesFixtureAnchorAdded = false;
 
   const addField = (form, labelText, name, type = "text", options = {}) => {
     const wrapper = createTextElement("div", "competition-field");
@@ -1084,6 +1255,170 @@ if (competitionPage) {
     return panel;
   };
 
+  const renderStandingsRuleManagement = (leagueId, season) => {
+    const panel = createTextElement("section", "competition-match-management standings-rule-management");
+    panel.append(
+      createTextElement("div", "section-kicker", "STANDINGS SCORING"),
+      createTextElement("h4", "", "Points and table rules"),
+      createTextElement("p", "management-help", "Choose a competition format to review saved rule versions. No league rules are assumed.")
+    );
+    const types = [["", "Choose Team, Singles or Doubles"], ["team_league", "Team League"],
+      ["singles_league", "Singles League"], ["doubles_league", "Doubles League"]];
+    const labels = { team_league: "Team League", singles_league: "Singles League", doubles_league: "Doubles League" };
+    const type = addField(panel, "Competition format", "competitionType", "select", { required: true, choices: types });
+    const feedback = statusElement("Choose a competition format to load its rule history.");
+    const versionsHost = createTextElement("div", "standings-rule-versions");
+    const editorHost = createTextElement("div", "standings-rule-editor");
+    panel.append(feedback, versionsHost, editorHost);
+    const tieChoices = [["", "Choose a tie-breaker"], ["head_to_head", "Head-to-head points"],
+      ["frame_difference", "Frames For/Against/Difference"], ["frames_won", "Frames won"], ["match_wins", "Match wins"]];
+    const policyChoices = [["", "Choose a policy"], ["exclude", "Exclude from the table"],
+      ["administrator_decision_required", "Require an authorised administrator decision"]];
+
+    const renderEditor = (competitionType) => {
+      if (!isManager || season.status === "completed") return;
+      const form = makeForm("competition-form standings-rule-form", "Create a standings-rules version");
+      form.append(createTextElement("p", "management-help",
+        "Enter the league-approved scoring values. Saving creates an unpublished version; publication is a separate action."));
+      const win = addField(form, "Points for a win", "winPoints", "number", { required: true });
+      const loss = addField(form, "Points for a loss", "lossPoints", "number", { required: true });
+      [win, loss].forEach((input) => { input.min = "0"; input.max = "2147483647"; input.step = "1"; });
+      const draws = addField(form, "Are draws allowed?", "drawsAllowed", "select", {
+        required: true, choices: [["", "Choose whether draws are allowed"], ["true", "Yes"], ["false", "No"]]
+      });
+      const draw = addField(form, "Points for a draw", "drawPoints", "number");
+      draw.min = "0"; draw.max = "2147483647"; draw.step = "1"; draw.disabled = true;
+      draws.addEventListener("change", () => {
+        draw.disabled = draws.value !== "true";
+        draw.required = draws.value === "true";
+        if (draw.disabled) draw.value = "";
+      });
+      const tieFieldset = createTextElement("fieldset", "standings-tie-breaker-editor");
+      tieFieldset.append(createTextElement("legend", "", "Tie-break order"));
+      tieFieldset.append(createTextElement("p", "management-help", "Choose each tie-breaker once, in the order the league uses."));
+      for (let priority = 1; priority <= 4; priority += 1) {
+        addField(tieFieldset, "Priority " + priority, "tieBreaker" + priority, "select", {
+          required: priority === 1, choices: tieChoices
+        });
+      }
+      form.append(tieFieldset);
+      addField(form, "Forfeited results", "forfeitPolicy", "select", { required: true, choices: policyChoices });
+      addField(form, "Cancelled fixtures", "cancelledPolicy", "select", { required: true, choices: policyChoices });
+      form.append(createTextElement("p", "management-help",
+        "Postponed fixtures are excluded until an authoritative completed result exists. This is the only supported policy."));
+      const postponed = document.createElement("input");
+      postponed.type = "hidden"; postponed.name = "postponedPolicy"; postponed.value = "exclude_until_completed";
+      form.append(postponed);
+      const save = makeButton("Save unpublished rules version");
+      const saveStatus = statusElement();
+      form.append(save, saveStatus);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const data = new FormData(form);
+        const tieBreakers = [1, 2, 3, 4].map((n) => data.get("tieBreaker" + n)).filter(Boolean);
+        if (!tieBreakers.length || new Set(tieBreakers).size !== tieBreakers.length) {
+          setStatus(saveStatus, "Choose each tie-breaker once and set its priority.", "error");
+          return;
+        }
+        save.disabled = true;
+        setStatus(saveStatus, "Saving an unpublished rules version…", "pending");
+        try {
+          const result = await request("/api/leagues/" + encodeURIComponent(leagueId) + "/seasons/" +
+            encodeURIComponent(season.id) + "/standings/" + competitionType + "/rules", {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              competitionType,
+              winPoints: Number(data.get("winPoints")),
+              drawsAllowed: data.get("drawsAllowed") === "true",
+              drawPoints: data.get("drawsAllowed") === "true" ? Number(data.get("drawPoints")) : null,
+              lossPoints: Number(data.get("lossPoints")),
+              tieBreakers,
+              forfeitPolicy: data.get("forfeitPolicy"),
+              cancelledPolicy: data.get("cancelledPolicy"),
+              postponedPolicy: data.get("postponedPolicy")
+            })
+          });
+          await loadVersions(competitionType, "Rules version " + result.version.version + " saved as an unpublished draft.");
+        } catch (error) {
+          setStatus(saveStatus, error instanceof TypeError
+            ? "The standings-rules service could not be reached. Your entries are still here."
+            : error.message, "error");
+          save.disabled = false;
+        }
+      });
+      editorHost.replaceChildren(form);
+    };
+
+    async function loadVersions(competitionType, completionMessage = "") {
+      versionsHost.replaceChildren(); editorHost.replaceChildren();
+      if (!competitionType) {
+        setStatus(feedback, "Choose a competition format to load its rule history.", "success");
+        return;
+      }
+      setStatus(feedback, "Loading " + labels[competitionType] + " rule versions…", "pending");
+      try {
+        const path = "/api/leagues/" + encodeURIComponent(leagueId) + "/seasons/" +
+          encodeURIComponent(season.id) + "/standings/" + competitionType + "/rules";
+        const { response, payload } = await apiRequest(path);
+        if (!response.ok) throw new Error(payload.error || "Standings rules could not be loaded.");
+        const versions = Array.isArray(payload.versions) ? payload.versions : [];
+        if (!versions.length) {
+          versionsHost.append(createTextElement("p", "management-empty", "No rules versions exist for this format yet."));
+        } else {
+          const list = document.createElement("ol");
+          list.className = "standings-rule-version-list";
+          versions.forEach((version, index) => {
+            const item = document.createElement("li");
+            item.className = "standings-rule-version";
+            const state = version.publicationState === "published" ? "Published"
+              : version.publicationState === "withdrawn" ? "Publication withdrawn" : "Unpublished draft";
+            item.append(createTextElement("h5", "", "Version " + version.version + " · " + state));
+            item.append(createTextElement("p", "", "Win " + version.winPoints + " · " +
+              (version.drawsAllowed ? "Draw " + version.drawPoints : "Draws not allowed") + " · Loss " + version.lossPoints));
+            const tieSummary = Array.isArray(version.tieBreakers)
+              ? version.tieBreakers.map((value) => tieChoices.find(([key]) => key === value)?.[1] || "Unsupported").join(" → ")
+              : "Unavailable";
+            item.append(createTextElement("p", "", "Tie-break order: " + tieSummary));
+            item.append(createTextElement("p", "management-help", "Forfeit: " + version.forfeitPolicy +
+              " · Cancelled: " + version.cancelledPolicy + " · Postponed: " + version.postponedPolicy));
+            if (index === 0 && season.status !== "completed" && version.publicationState !== "published") {
+              const publish = createTextElement("button", "button button-gold button-compact", "Publish this rules version");
+              publish.type = "button";
+              publish.addEventListener("click", async () => {
+                publish.disabled = true;
+                setStatus(feedback, "Publishing rules and validating the official table…", "pending");
+                try {
+                  await request("/api/leagues/" + encodeURIComponent(leagueId) + "/seasons/" +
+                    encodeURIComponent(season.id) + "/standings/" + competitionType + "/versions/" +
+                    encodeURIComponent(version.id) + "/publish", { method: "POST" });
+                  await loadVersions(competitionType, "Standings rules published.");
+                } catch (error) {
+                  setStatus(feedback, error instanceof TypeError
+                    ? "The standings publication service could not be reached."
+                    : error.message, "error");
+                  publish.disabled = false;
+                }
+              });
+              item.append(publish);
+            }
+            list.append(item);
+          });
+          versionsHost.append(list);
+        }
+        if (isManager && season.status !== "completed") renderEditor(competitionType);
+        setStatus(feedback, completionMessage || (versions.length
+          ? versions.length + " rules " + (versions.length === 1 ? "version" : "versions") + " loaded."
+          : "No rules version is configured yet."), "success");
+      } catch (error) {
+        setStatus(feedback, error instanceof TypeError
+          ? "The standings-rules service could not be reached."
+          : error.message, "error");
+      }
+    }
+    type.addEventListener("change", () => loadVersions(type.value));
+    return panel;
+  };
   const addSeasonActions = (season, isManager) => {
     const panel = createTextElement("div", "season-management");
     const dateOptions = [
@@ -1339,7 +1674,7 @@ if (competitionPage) {
     }).format(date);
   };
 
-  const createFixtureDraft = (season, activeMembers, doublesEntries) => {
+  const createFixtureDraft = (season, activeMembers, doublesEntries, preferredType = null) => {
     const row = createTextElement("fieldset", "fixture-entry-row");
     row.append(createTextElement("legend", "", `Fixture ${document.querySelectorAll(".fixture-entry-row").length + 1}`));
     const field = (label, name, type, options = {}) => {
@@ -1350,6 +1685,7 @@ if (competitionPage) {
     const matchType = field("Competition type", "type", "select", {
       choices: [["team_league", "Team League"], ["singles_league", "Singles League"], ["doubles_league", "Doubles League"]]
     });
+    if (preferredType === "singles_league") matchType.value = preferredType;
     const teamFields = createTextElement("div", "fixture-side-fields");
     const teamChoices = season.teams.filter((team) => team.status === "active").map((team) => [team.id, team.name]);
     const homeTeam = addField(teamFields, "Home team", "homeTeamId", "select", {
@@ -1758,6 +2094,11 @@ if (competitionPage) {
 
   const renderSeasonFixtures = async (season, isManager, matches, activeMembers, doublesEntries, doublesEntriesError) => {
     const section = createTextElement("section", "competition-fixtures");
+    if (singlesFixtureSetup && isManager && season.status !== "completed" && !singlesFixtureAnchorAdded) {
+      section.id = "fixtures";
+      section.tabIndex = -1;
+      singlesFixtureAnchorAdded = true;
+    }
     section.append(createTextElement("div", "section-kicker", "SCHEDULE"), createTextElement("h4", "", "Upcoming fixtures"));
     const divisionChoices = [["", "All divisions"]];
     season.divisions.forEach((division) => divisionChoices.push([division.id, division.name]));
@@ -1798,14 +2139,18 @@ if (competitionPage) {
     renderList();
 
     if (isManager && season.status !== "completed") {
-      const form = makeForm("competition-form fixture-create-form", "Add one or more fixtures");
+      const form = makeForm("competition-form fixture-create-form",
+        singlesFixtureSetup ? "Create a Singles League fixture" : "Add one or more fixtures");
       form.append(createTextElement("p", "management-help", "Build several fixtures in this session. Team fixtures use active teams, Singles fixtures use active league members, and Doubles fixtures use approved pairs."));
+      if (singlesFixtureSetup) {
+        form.append(createTextElement("p", "management-help", "Singles setup: choose two different active league members and the scheduled date. The server applies the league’s configured Race-to format to the saved fixture."));
+      }
       if (doublesEntriesError) form.append(statusElement(`Approved Doubles League pairs could not be loaded: ${doublesEntriesError}`));
       const rows = createTextElement("div", "fixture-entry-list");
-      rows.append(createFixtureDraft(season, activeMembers, doublesEntries));
+      rows.append(createFixtureDraft(season, activeMembers, doublesEntries, singlesFixtureSetup ? "singles_league" : null));
       const addRow = createTextElement("button", "button button-quiet button-compact", "Add another fixture");
       addRow.type = "button";
-      addRow.addEventListener("click", () => rows.append(createFixtureDraft(season, activeMembers, doublesEntries)));
+      addRow.addEventListener("click", () => rows.append(createFixtureDraft(season, activeMembers, doublesEntries, singlesFixtureSetup ? "singles_league" : null)));
       const feedback = statusElement();
       form.append(rows, addRow, makeButton("Create fixtures"), feedback);
       form.addEventListener("submit", async (event) => {
@@ -1935,6 +2280,7 @@ if (competitionPage) {
       seasonHeader.append(seasonTitle, createTextElement("span", "demo-tag", dates));
       seasonCard.append(seasonHeader);
       if (isManager) seasonCard.append(addSeasonActions(season, isManager));
+      if (isManager) seasonCard.append(renderStandingsRuleManagement(competition.league.id, season));
 
       for (const division of season.divisions) {
         const divisionBlock = createTextElement("section", "competition-division");
@@ -1980,10 +2326,15 @@ if (competitionPage) {
       seasonCard.append(fixtureBlock);
       seasonsContainer.append(seasonCard);
     }
+    if (singlesFixtureSetup && window.location.hash === "#fixtures") {
+      document.getElementById("fixtures")?.scrollIntoView({ block: "start" });
+      document.getElementById("fixtures")?.focus({ preventScroll: true });
+    }
   };
 
   async function loadCompetition() {
     seasonsContainer.replaceChildren();
+    singlesFixtureAnchorAdded = false;
     if (!leagueId) {
       setStatus(status, "A league ID is missing. Return to the public league directory and choose a league.", "error");
       return;
@@ -2002,3 +2353,9 @@ if (competitionPage) {
 
   loadCompetition();
 }
+
+import("./responsive-navigation.mjs")
+  .then(({ installResponsiveNavigation }) => installResponsiveNavigation())
+  .catch(() => {
+    // Keep the existing header navigation usable if the optional mobile enhancement fails to load.
+  });

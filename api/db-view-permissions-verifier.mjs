@@ -65,6 +65,7 @@ const migrationOwnedFunctions = [
   "breakdish_resolve_dispute"
 ];
 const localTestDatabases = new Set([
+  "breakdish_api_test",
   "breakdish_pre013_test",
   "breakdish_post013_test",
   "breakdish_wrongstate_test"
@@ -214,13 +215,14 @@ export function safeReferenceLocation(error) {
   return { sourceFile: null, sourceFunction: null, sourceLine: null };
 }
 
-function safeError(category, error = null, stage = null) {
+function safeError(category, error = null, stage = null, phase = null) {
   const code = typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : null;
   const errorKind = typeof error?.name === "string" && /^[A-Za-z]+Error$/.test(error.name) ? error.name : null;
   const source = safeReferenceLocation(error);
   console.log(JSON.stringify({
     success: false,
     failureStage: stage,
+    phase: phase === "pre013" || phase === "post013" ? phase : null,
     failureCategory: category,
     errorCode: code,
     errorKind,
@@ -232,7 +234,7 @@ function safeError(category, error = null, stage = null) {
   process.exitCode = 1;
 }
 
-function parseTarget(rawUrl) {
+function parseTarget(rawUrl, environment = process.env.NODE_ENV) {
   let url;
   try {
     url = new URL(rawUrl);
@@ -245,12 +247,18 @@ function parseTarget(rawUrl) {
   } catch {
     return null;
   }
-  const local = process.env.NODE_ENV === "test" &&
+  const local = environment === "test" &&
     ["localhost", "127.0.0.1", "::1"].includes(url.hostname) && localTestDatabases.has(databaseName);
   const render = url.hostname.toLowerCase().endsWith(".render.com") && databaseName === "breakdish";
   if (!new Set(["postgres:", "postgresql:"]).has(url.protocol) || !(local || render)) return null;
   if (!local && (!url.username || !url.password)) return null;
   return { url, databaseName, local };
+}
+
+// Expose only the allow/deny result for database-free target-policy tests.
+// The parsed URL (which can contain credentials) stays private to the verifier.
+export function isAllowedVerifierTarget(rawUrl, environment = process.env.NODE_ENV) {
+  return parseTarget(rawUrl, environment) !== null;
 }
 
 function tlsSafeConnectionString(url) {
@@ -490,14 +498,14 @@ async function inspectViewPermissions(client, apiRole, apiRoleExists) {
 }
 
 export async function verifyViewPermissions(phase) {
-  if (phase !== "pre013" && phase !== "post013") return safeError("input", null, phase);
+  if (phase !== "pre013" && phase !== "post013") return safeError("input", null, phase, null);
   const rawUrl = process.env.DATABASE_URL;
   const apiRole = process.env.API_DATABASE_ROLE?.trim();
   if (!rawUrl || !apiRole || apiRole.length > 63 || /[\u0000-\u001f\u007f]/.test(apiRole)) {
-    return safeError("input", null, phase);
+    return safeError("input", null, phase, phase);
   }
   const target = parseTarget(rawUrl);
-  if (!target) return safeError("target", null, phase);
+  if (!target) return safeError("target", null, phase, phase);
 
   const client = new Client({
     connectionString: tlsSafeConnectionString(target.url),
@@ -528,7 +536,7 @@ export async function verifyViewPermissions(phase) {
     if (identity.database_name !== expectedDatabase) {
       await client.query("ROLLBACK");
       transactionStarted = false;
-      return safeError("target", null, "database-identity");
+      return safeError("target", null, "database-identity", phase);
     }
 
     stage = "migration-history";
@@ -630,7 +638,7 @@ export async function verifyViewPermissions(phase) {
     console.log(JSON.stringify(result, null, 2));
     if (!result.success) process.exitCode = 1;
   } catch (error) {
-    safeError(classifyError(error), error, stage);
+    safeError(classifyError(error), error, stage, phase);
   } finally {
     if (connected && transactionStarted) {
       try { await client.query("ROLLBACK"); } catch { /* Sanitized cleanup only. */ }

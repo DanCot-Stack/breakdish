@@ -2,6 +2,7 @@ import {
   APPLICATION_MIGRATIONS_001_012,
   compareApplicationMigrationHistory
 } from "./release-migration-baseline.mjs";
+import { resolveBackupReadonlyTlsPolicy } from "./backup-readonly-tls-policy.mjs";
 
 const rawUrl = process.env.DATABASE_URL;
 const localTestDatabases = new Set([
@@ -98,6 +99,14 @@ async function main() {
   }
   if (!localTestTarget && !hasCredentials) return reportFailure("authentication");
 
+  const tlsPolicy = resolveBackupReadonlyTlsPolicy({
+    mode: process.env.BREAKDISH_BACKUP_TLS_MODE,
+    acknowledged: process.env.BREAKDISH_BACKUP_TLS_ACKNOWLEDGED
+  });
+  if (!tlsPolicy || (localTestTarget && tlsPolicy.mode !== "verify-full")) {
+    return reportFailure("tls-configuration");
+  }
+
   const connectionUrl = new URL(rawUrl);
   const sslQueryOptions = new Set(["sslmode", "sslcert", "sslkey", "sslrootcert", "sslpassword", "uselibpqcompat"]);
   for (const key of [...connectionUrl.searchParams.keys()]) {
@@ -112,7 +121,7 @@ async function main() {
   try {
     pool = new Pool({
       connectionString: connectionUrl.toString(),
-      ssl: localTestTarget ? false : { rejectUnauthorized: true },
+      ssl: localTestTarget ? false : tlsPolicy.ssl,
       max: 1,
       connectionTimeoutMillis: 8000
     });
@@ -162,6 +171,8 @@ async function main() {
       postgresVersion: identity.postgres_version,
       tlsEncrypted: identity.tls === true,
       tlsRequired: !localTestTarget,
+      tlsMode: localTestTarget ? "disable" : tlsPolicy.mode,
+      serverIdentityAuthenticated: !localTestTarget && tlsPolicy.serverIdentityAuthenticated,
       transactionReadOnly: identity.transaction_read_only === "on",
       migrationEntryCount: appliedMigrationNames.length,
       migrationHistoryMatches,

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Open your private BREAK DISH Practice Matches and separate Practice history and statistics.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Practice Mode | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+  <script type="module" src="practice-invitations.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a>
+    <div class="header-controls">
+      <div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
+    </div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="standings.html">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
+  </header>
+  <main id="main" class="guide-main match-main practice-main">
+    <section class="guide-hero match-hero">
+      <div class="section-kicker">BREAK DISH / PRIVATE PRACTICE</div>
+      <h1>PRACTICE<br><em>MODE.</em></h1>
+      <p>Practice Matches are non-competitive. Their scores and statistics stay separate from league results and competitive career totals.</p>
+      <div class="hero-actions"><a class="button button-gold" href="match.html?type=practice">Your Practice Matches <span aria-hidden="true">↗</span></a><a class="button button-quiet" href="player-statistics.html?tab=practice">Practice history &amp; statistics <span aria-hidden="true">→</span></a></div>
+    </section>
+    <section class="match-centre-content" aria-labelledby="practice-heading">
+      <div class="section-heading"><div><div class="section-kicker">PRIVATE / NON-COMPETITIVE / SEPARATE</div><h2 id="practice-heading">PRACTICE.<br><span>YOUR RECORD.</span></h2></div><p>Open a saved Practice Match in the shared Match Centre to see its actual Race-to progress, authorised scoring controls, confirmations and final result.</p></div>
+      <div class="practice-hub-grid" role="group" aria-label="Practice destinations">
+        <a class="practice-hub-card" href="match.html?type=practice"><span class="section-kicker">SAVED SESSIONS</span><strong>Your Practice Matches</strong><span>View sessions connected to your signed-in account and continue an authorised scoreboard.</span><span class="practice-hub-action">Open private sessions <span aria-hidden="true">↗</span></span></a>
+        <a class="practice-hub-card" href="match.html?type=practice&amp;status=completed"><span class="section-kicker">COMPLETED RESULTS</span><strong>Practice results</strong><span>Review completed Practice Match summaries and open the saved frame record.</span><span class="practice-hub-action">View completed sessions <span aria-hidden="true">↗</span></span></a>
+        <a class="practice-hub-card" href="player-statistics.html?tab=practice"><span class="section-kicker">YOUR SEPARATE TOTALS</span><strong>Practice history &amp; statistics</strong><span>View only eligible Practice history and the Practice totals returned for your own account.</span><span class="practice-hub-action">Open Practice record <span aria-hidden="true">↗</span></span></a>
+      </div>
+      <section id="practice-invitation-setup" class="practice-availability" aria-labelledby="practice-setup-title">
+        <div class="section-kicker">NEW SESSION SETUP</div>
+        <h3 id="practice-setup-title">INVITE A PRACTICE PARTNER.</h3>
+        <p>Create a private invitation, share its one-time code directly with the player, and confirm their acceptance before a session is created. Invitation codes are not placed in page URLs.</p>
+        <div class="practice-invitation-auth" data-practice-auth-status role="status" aria-live="polite">Checking your account…</div>
+        <form class="practice-invitation-form" data-practice-create hidden>
+          <label>Match format name<input name="formatName" maxlength="120" value="Singles Practice" required></label>
+          <label>Race to<select name="raceTo" required>
+            <option value="1">Race to 1</option><option value="2">Race to 2</option>
+            <option value="3" selected>Race to 3</option><option value="4">Race to 4</option>
+            <option value="5">Race to 5</option><option value="7">Race to 7</option>
+          </select></label>
+          <p class="management-help">Each possible frame is Singles. The existing Match Engine controls scoring, result confirmation and corrections.</p>
+          <button class="button button-gold" type="submit">Create invitation</button>
+          <div data-practice-create-feedback role="status" aria-live="polite"></div>
+        </form>
+        <section class="practice-share-code" data-practice-share hidden aria-labelledby="practice-share-title">
+          <h4 id="practice-share-title">Share this code directly</h4>
+          <p>This code is shown only once. Send it privately to your intended player; anyone who receives it could claim it, and you will review the claimant before creating a session.</p>
+          <label>One-time invitation code<input data-practice-share-token readonly autocomplete="off" spellcheck="false"></label>
+          <button class="button button-quiet button-compact" type="button" data-practice-copy>Copy code</button>
+          <p data-practice-share-feedback role="status" aria-live="polite"></p>
+        </section>
+        <form class="practice-invitation-form" data-practice-claim hidden>
+          <h4>Use an invitation code</h4>
+          <label>Invitation code<input name="token" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required autocomplete="off" spellcheck="false"></label>
+          <button class="button button-gold" type="submit">Review invitation</button>
+          <div data-practice-claim-feedback role="status" aria-live="polite"></div>
+          <div data-practice-preview hidden></div>
+        </form>
+        <section class="practice-invitation-list" data-practice-invitations aria-labelledby="practice-invitations-title" hidden>
+          <h4 id="practice-invitations-title">Your Practice invitations</h4>
+          <div data-practice-invitation-items aria-live="polite"></div>
+        </section>
+      </section>
+      <section class="practice-availability practice-capabilities" aria-labelledby="practice-scoring-title">
+        <div class="section-kicker">SUPPORTED MATCH ENGINE</div>
+        <h3 id="practice-scoring-title">SHARED SCOREBOARD. SEPARATE RECORD.</h3>
+        <p>Saved Practice Matches use the existing server-authorised frame scoring and result-confirmation flow. Dish and Counter Dish are supported. One-Visit Clearance is not recorded. Super Admin test-only Practice Matches are excluded from ordinary player history and Practice statistics.</p>
+      </section>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="practice.html">Practice Mode</a><a href="match.html">Match Centre</a><a href="player-statistics.html?tab=practice">Practice history</a><a href="join-league.html">Leagues</a><a href="login.html">Log In</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+</body>
+</html>

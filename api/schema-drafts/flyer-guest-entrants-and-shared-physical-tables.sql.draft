@@ -1,0 +1,163 @@
+-- BREAK DISH SCHEMA DESIGN DRAFT — NON-EXECUTABLE
+-- This file is outside api/migrations and is deliberately named .sql.draft.
+-- Every proposed SQL statement below remains a comment. Do not run with psql,
+-- node-pg-migrate, db:up, or any migration runner. No migration number is assigned.
+-- Migration 026 remains NOT CREATED / BLOCKED pending verified runtime-role evidence.
+-- This draft requires a separate SQL review, migration allocation and owner approval.
+
+-- ---------------------------------------------------------------------------
+-- A. Organizer-managed guest Flyer entrants
+-- ---------------------------------------------------------------------------
+-- Proposed additive columns on public.competition_entries:
+--   event_entrant_identity_kind varchar(12) NOT NULL DEFAULT 'registered'
+--       CHECK (event_entrant_identity_kind IN ('registered','guest'));
+--   guest_display_name varchar(80);
+--   guest_recording_provenance varchar(32);
+-- Existing rows backfill as registered. A guest is permitted only where
+-- entry_type='tournament_flyer', event_entry_type='singles', event_team_id IS NULL,
+-- entry_label IS NULL, display name is trimmed to 1..80 characters and has no
+-- control/format characters, provenance='organizer_entered', and no
+-- competition_entry_participants rows exist. No user/profile/account row is made.
+-- Forward replacement of breakdish_validate_tournament_entry() must preserve
+-- all current registered-entry checks and freeze guest identity after a draw or
+-- fixture captures it. Existing entry status history remains authoritative.
+
+-- Proposed append-only guest correction history:
+--   CREATE TABLE public.tournament_event_guest_entry_events (
+--     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+--     event_id uuid NOT NULL REFERENCES public.tournament_events(id) ON DELETE RESTRICT,
+--     entry_id uuid NOT NULL REFERENCES public.competition_entries(id) ON DELETE RESTRICT,
+--     actor_user_id text NOT NULL REFERENCES public."user"(id) ON DELETE RESTRICT,
+--     action varchar(24) NOT NULL CHECK (action IN ('added','name_corrected','withdrawn')),
+--     reason varchar(1000) NOT NULL CHECK (length(trim(reason)) >= 10),
+--     previous_display_name varchar(80), new_display_name varchar(80),
+--     previous_status varchar(24), new_status varchar(24),
+--     occurred_at timestamptz NOT NULL DEFAULT clock_timestamp()
+--   );
+-- A security trigger must require the authenticated event-scoped manage_entries
+-- permission, matching event/entry, transaction actor, valid status/name changes,
+-- and reject UPDATE/DELETE/TRUNCATE. General event audit receives reasoned
+-- entry_reviewed records for corrections and withdrawal; guest identity remains
+-- visible only through manager/private-draw projections or published draw labels.
+
+-- ---------------------------------------------------------------------------
+-- B. Guest identities carried through saved fixtures and the shared Match Engine
+-- ---------------------------------------------------------------------------
+-- Direct guest event entries can reuse the existing draw entry UUID and fixture
+-- foreign keys. The current Match Engine representation is insufficient:
+-- Migration 019's match_guest_participants is single-guest/owner-attestation
+-- scoped and cannot represent organizer-scored guest-vs-guest Flyer fixtures.
+-- Do not repurpose owner_attestation or fabricate match_participants user IDs.
+--
+-- Proposed immutable association for each side of a saved event fixture:
+--   CREATE TABLE public.match_event_entry_sides (
+--     match_id uuid NOT NULL REFERENCES public.matches(id) ON DELETE RESTRICT,
+--     event_id uuid NOT NULL REFERENCES public.tournament_events(id) ON DELETE RESTRICT,
+--     draw_fixture_id uuid NOT NULL REFERENCES public.tournament_event_draw_fixtures(id) ON DELETE RESTRICT,
+--     side smallint NOT NULL CHECK (side IN (1,2)),
+--     entry_id uuid NOT NULL REFERENCES public.competition_entries(id) ON DELETE RESTRICT,
+--     created_by text NOT NULL REFERENCES public."user"(id) ON DELETE RESTRICT,
+--     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+--     PRIMARY KEY (match_id,side), UNIQUE (draw_fixture_id,side)
+--   );
+-- Its trigger must prove the match, event, confirmed draw, fixture, side entry and
+-- actor's manage_draw authority all agree. Rows are append-only. Completion
+-- progression resolves the saved winner through this mapping, never by a guest
+-- name or user-account join.
+--
+-- The later reviewed Match Engine extension must add an event-entry guest identity
+-- to match_frame_players (with an exclusive identity constraint and composite FK
+-- to match_event_entry_sides), expose only the event-scoped display name in the
+-- scoreboard projection, and preserve existing single-guest owner-attestation,
+-- registered match confirmation, frame audit and correction semantics unchanged.
+-- Event result confirmation must use the already-approved event official/participant
+-- workflow; event organizers must not be misrepresented as either player.
+
+-- ---------------------------------------------------------------------------
+-- C. Persistent free-text venue tables and single-table venues
+-- ---------------------------------------------------------------------------
+-- The current venue_tables.id is the canonical immutable physical table identity;
+-- keep every existing UUID unchanged. Backfill existing numeric rows as
+-- table_label=table_number::text and a normalized comparison label before making
+-- table_number nullable. Proposed additive fields:
+--   ALTER TABLE public.venue_tables ADD COLUMN table_label varchar(80);
+--   ALTER TABLE public.venue_tables ADD COLUMN table_label_normalized varchar(80);
+--   ALTER TABLE public.venue_tables ALTER COLUMN table_number DROP NOT NULL;
+--   -- Preserve positive numeric constraint and UNIQUE(venue_id,table_number).
+--   -- Add a check requiring a nonempty label and either a valid numeric value or
+--   -- a free-text label; numeric legacy rows retain both their number and label.
+--   -- Add UNIQUE(venue_id,table_label_normalized).
+-- A forward trigger must derive/check the normalized identity consistently and
+-- reject duplicate labels, inactive/unknown venue rows, unsupported changes and
+-- unauthorized actors. New numeric writes store both numeric and textual forms.
+--
+-- Do not add mutable inventory fields to venues: its existing guard intentionally
+-- protects owner-submitted venue identity. Use separate records instead:
+--   CREATE TABLE public.venue_table_inventory_settings (
+--     venue_id uuid PRIMARY KEY REFERENCES public.venues(id) ON DELETE RESTRICT,
+--     mode varchar(16) NOT NULL DEFAULT 'multi_table'
+--       CHECK (mode IN ('single_table','multi_table')),
+--     updated_by text NOT NULL REFERENCES public."user"(id) ON DELETE RESTRICT,
+--     updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+--   );
+-- Seed existing venues as multi_table without changing their venue rows.
+-- A single_table mode change is accepted only when exactly one active registered
+-- venue_tables row exists. Settings and inventory changes require explicit
+-- Super Admin authorization under the existing venue-inventory contract and
+-- append to venue_table_inventory_mode_events; no venue details are rewritten.
+-- New text/numeric table registration shares the same label uniqueness and
+-- canonical venue_tables.id, so every league/event assignment points to one
+-- physical resource.
+
+-- ---------------------------------------------------------------------------
+-- D. Shared, concurrency-safe reservations for events and league fixtures
+-- ---------------------------------------------------------------------------
+-- tournament_table_assignments protects event-only table overlaps today. League
+-- fixtures are not represented in that table and existing home fixtures do not
+-- necessarily have physical table identity or a duration. Do not claim cross-
+-- competition safety until all affected scheduled fixtures have a reconciled,
+-- persisted reservation representation.
+--
+-- Proposed shared reservation record:
+--   CREATE TABLE public.physical_table_reservations (
+--     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+--     match_id uuid NOT NULL REFERENCES public.matches(id) ON DELETE RESTRICT,
+--     venue_table_id uuid NOT NULL REFERENCES public.venue_tables(id) ON DELETE RESTRICT,
+--     starts_at timestamptz NOT NULL, ends_at timestamptz NOT NULL,
+--     status varchar(12) NOT NULL DEFAULT 'reserved'
+--       CHECK (status IN ('reserved','released','completed','cancelled')),
+--     event_id uuid REFERENCES public.tournament_events(id) ON DELETE RESTRICT,
+--     league_id uuid REFERENCES public.leagues(id) ON DELETE RESTRICT,
+--     assigned_by text NOT NULL REFERENCES public."user"(id) ON DELETE RESTRICT,
+--     reason varchar(1000) NOT NULL CHECK (length(trim(reason)) > 0),
+--     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+--     CHECK (ends_at > starts_at),
+--     CHECK ((event_id IS NOT NULL) <> (league_id IS NOT NULL)
+--       OR (event_id IS NULL AND league_id IS NULL)
+--   );
+-- A database trigger/function must lock the venue_tables row before checking
+-- half-open interval overlap (existing starts_at < new ends_at AND new starts_at <
+-- existing ends_at), serialize sorted registered-player identity locks, inspect
+-- match_participants for any overlapping active reservation, and authorize event
+-- or league managers using existing server/database authority. Release is an
+-- append-only state transition with actor/reason; completed work is never deleted.
+--
+-- Safe activation requires a preflight/backfill plan for all currently relevant
+-- tournament_table_assignments and scheduled league home fixtures, explicit
+-- event/league-to-venue mappings, match duration and player identities. Any row
+-- that cannot be mapped fails the rollout closed. Existing event assignments
+-- must dual-write transactionally into this shared table before league scheduling
+-- can rely on it. Manual moves update reservations inside one transaction and
+-- retain old reservation history. Database concurrency tests must race two
+-- competing inserts and prove exactly one conflicting reservation commits.
+
+-- ---------------------------------------------------------------------------
+-- E. Deliberately unresolved before a numbered migration
+-- ---------------------------------------------------------------------------
+-- No GRANT/REVOKE statements are proposed here. Runtime database login identity,
+-- intended grant target and operation-level privileges are still unresolved;
+-- Migration 026 must remain uncreated. Table/function ownership, security mode,
+-- append-only enforcement, cross-role deployment compatibility, rollback strategy,
+-- historical backfill and trigger race tests need a separate reviewed migration
+-- design after the blocker is resolved. The December Flyer remains NO-GO until
+-- disposable database and browser acceptance pass for the integrated workflow.

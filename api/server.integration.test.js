@@ -35,6 +35,29 @@ async function captureViewPermissionVerification(phase, apiRole) {
   return JSON.parse(output);
 }
 
+function safePermissionVerificationSummary(result) {
+  return JSON.stringify({
+    phase: result.phase ?? null,
+    failureStage: result.failureStage ?? null,
+    failureCategory: result.failureCategory ?? null,
+    failedChecks: Array.isArray(result.failedChecks) ? result.failedChecks : null,
+    checks: result.checks && typeof result.checks === "object" ? result.checks : null,
+    migrationCount: Number.isSafeInteger(result.migrationCount) ? result.migrationCount : null,
+    migrationHistoryMatches: result.migrationHistoryMatches ?? null,
+    migration012Applied: result.migration012Applied ?? null,
+    migration013Applied: result.migration013Applied ?? null,
+    migration012SchemaValid: result.migration012SchemaValid ?? null,
+    migrationRoleCanApply013: result.migrationRoleCanApply013 ?? null,
+    viewPermissions: Array.isArray(result.viewPermissions)
+      ? result.viewPermissions.map(({ view, apiRoleCanSelect, publicRoleCanSelect }) => ({
+        view,
+        apiRoleCanSelect: apiRoleCanSelect === true,
+        publicRoleCanSelect: publicRoleCanSelect === true
+      }))
+      : null
+  });
+}
+
 test("Better Auth, league management and the Match Engine use PostgreSQL", {
   skip: testDatabaseUrl ? false : "Set TEST_DATABASE_URL to a disposable local PostgreSQL database ending in _test."
 }, async () => {
@@ -316,16 +339,53 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       "SELECT user_id, assignment_type FROM platform_roles WHERE role = 'super_admin'"
     );
     assert.deepEqual(founderAssignmentBeforeUpgrade.rows, [{ user_id: superAdminUserId, assignment_type: "founder" }]);
-    await runLatestApplicationMigration("down", 3);
-    const founderAfterLegacySchema = await database.query("SELECT user_id FROM platform_roles WHERE role = 'super_admin'");
-    assert.deepEqual(founderAfterLegacySchema.rows, [{ user_id: superAdminUserId }],
-      "Rolling back 011 before any recovery grant keeps the original migration-010 founder assignment.");
-    const founderEventAfterLegacySchema = await database.query(
+    await runLatestApplicationMigration("down", 4);
+    const founderAtMigration011 = await database.query("SELECT user_id, assignment_type FROM platform_roles WHERE role = 'super_admin'");
+    assert.deepEqual(founderAtMigration011.rows, [{ user_id: superAdminUserId, assignment_type: "founder" }]);
+    const founderEventAtMigration011 = await database.query(
       "SELECT action, actor_user_id FROM platform_role_events WHERE role = 'super_admin'"
     );
-    assert.deepEqual(founderEventAfterLegacySchema.rows, [{ action: "bootstrap", actor_user_id: null }],
-      "The migration-010 bootstrap audit event remains untouched across the upgrade path.");
+    assert.deepEqual(founderEventAtMigration011.rows, [{ action: "bootstrap", actor_user_id: null }]);
+
+    await runLatestApplicationMigration("down");
+    const latestAfterPermitted011Rollback = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC, id DESC LIMIT 1"
+    );
+    assert.equal(latestAfterPermitted011Rollback.rows[0].name, "010_platform_roles",
+      "A clean disposable migration-011 rollback is permitted when no recovery assignment or event exists.");
+    const founderAfterPermittedRollback = await database.query(
+      "SELECT user_id FROM platform_roles WHERE role = 'super_admin'"
+    );
+    assert.deepEqual(founderAfterPermittedRollback.rows, [{ user_id: superAdminUserId }],
+      "A permitted rollback preserves the founder assignment created by migration 010.");
+    const founderEventAfterPermittedRollback = await database.query(
+      "SELECT action, actor_user_id FROM platform_role_events WHERE role = 'super_admin'"
+    );
+    assert.deepEqual(founderEventAfterPermittedRollback.rows, [{ action: "bootstrap", actor_user_id: null }],
+      "A permitted rollback preserves the immutable migration-010 bootstrap audit event.");
+    const assignmentColumnsAfterPermittedRollback = await database.query(
+      `SELECT count(*)::integer AS count FROM information_schema.columns
+       WHERE table_schema='public' AND table_name=ANY($1::text[]) AND column_name='assignment_type'`,
+      [["platform_roles", "platform_role_events"]]
+    );
+    assert.equal(assignmentColumnsAfterPermittedRollback.rows[0].count, 0,
+      "A permitted rollback removes only migration-011 assignment classification columns.");
     await runLatestApplicationMigration("up");
+    const latestAfterReapplying011 = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC, id DESC LIMIT 1"
+    );
+    assert.equal(latestAfterReapplying011.rows[0].name, "011_backup_super_admin");
+    const founderAfterReapplying011 = await database.query(
+      "SELECT user_id, assignment_type FROM platform_roles WHERE role = 'super_admin'"
+    );
+    assert.deepEqual(founderAfterReapplying011.rows, [{ user_id: superAdminUserId, assignment_type: "founder" }],
+      "Reapplying migration 011 restores founder classification without duplicating the role.");
+    await runLatestApplicationMigration("up");
+    const latestAtMigration012 = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC, id DESC LIMIT 1"
+    );
+    assert.equal(latestAtMigration012.rows[0].name, "012_test_only_practice_matches",
+      "The next pending migration after reapplying 011 is 012, and the disposable ledger confirms it was applied.");
 
     const migration012Views = [
       "match_scoreboard",
@@ -349,12 +409,12 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     );
     assert.equal(viewOwnersBefore012.rows.length, migration012Views.length,
       "All four views must exist before migration 012 replaces them.");
-    const pre012Permissions = await captureViewPermissionVerification("pre", migrationApiTestRole);
-    assert.equal(pre012Permissions.success, true, "The pre-migration verifier accepts the 001–011 schema and API grants.");
-    assert.equal(pre012Permissions.migrationRoleIsApiRole, false,
+    const pre013Permissions = await captureViewPermissionVerification("pre013", migrationApiTestRole);
+    assert.equal(pre013Permissions.success, true,
+      `The pre-013 verifier accepts the 001–012 schema and API grants. ${safePermissionVerificationSummary(pre013Permissions)}`);
+    assert.equal(pre013Permissions.migrationRoleIsApiRole, false,
       "The integration test uses separate migration and API database roles.");
 
-    await runLatestApplicationMigration("up");
     const viewOwnersAfter012 = await database.query(
       `SELECT c.relname AS view_name, pg_get_userbyid(c.relowner) AS owner_name
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -387,9 +447,9 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     }
 
     await database.query(`REVOKE SELECT ON public.official_competitive_player_statistics FROM "${migrationApiTestRole}"`);
-    const missingGrantVerification = await captureViewPermissionVerification("post", migrationApiTestRole);
+    const missingGrantVerification = await captureViewPermissionVerification("pre013", migrationApiTestRole);
     assert.equal(missingGrantVerification.success, false,
-      "The post-migration verifier must fail when an API view grant is missing.");
+      `The pre-013 verifier must fail when an API view grant is missing. ${safePermissionVerificationSummary(missingGrantVerification)}`);
     assert.equal(missingGrantVerification.viewPermissions.find((item) =>
       item.view === "official_competitive_player_statistics").apiRoleCanSelect, false);
     const deniedApiReader = await database.connect();
@@ -405,15 +465,63 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       deniedApiReader.release();
       await database.query(`GRANT SELECT ON public.official_competitive_player_statistics TO "${migrationApiTestRole}"`);
     }
-    const post012Permissions = await captureViewPermissionVerification("post", migrationApiTestRole);
-    assert.equal(post012Permissions.success, true, "All required grants pass post-migration verification when restored.");
-    assert.equal(post012Permissions.migrationRoleIsApiRole, false);
+    const restoredPre013Permissions = await captureViewPermissionVerification("pre013", migrationApiTestRole);
+    assert.equal(restoredPre013Permissions.success, true,
+      `All pre-013 requirements pass when required API grants are restored. ${safePermissionVerificationSummary(restoredPre013Permissions)}`);
+    assert.equal(restoredPre013Permissions.migrationRoleIsApiRole, false);
     await runLatestApplicationMigration("up");
     const raceToMigration = await database.query(
       "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC, id DESC LIMIT 1"
     );
     assert.equal(raceToMigration.rows[0].name, "013_race_to_match_formats",
       "The new additive Race-to migration is applied only after the existing 012 permission checks.");
+
+    const apiRoleBeforeStandingsMigration = process.env.API_DATABASE_ROLE;
+    process.env.API_DATABASE_ROLE = migrationApiTestRole;
+    try {
+      await runLatestApplicationMigration("up");
+    } finally {
+      if (apiRoleBeforeStandingsMigration === undefined) delete process.env.API_DATABASE_ROLE;
+      else process.env.API_DATABASE_ROLE = apiRoleBeforeStandingsMigration;
+    }
+    const standingsMigration = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC, id DESC LIMIT 1"
+    );
+    assert.equal(standingsMigration.rows[0].name, "014_versioned_league_standings",
+      "Versioned standings are an additive migration after the verified Race-to schema.");
+    const standingsPrivileges = await database.query(
+      `SELECT c.relname,
+         has_table_privilege($1, c.oid, 'SELECT') AS can_select,
+         has_table_privilege($1, c.oid, 'INSERT') AS can_insert,
+         has_table_privilege($1, c.oid, 'UPDATE') AS can_update,
+         has_table_privilege($1, c.oid, 'DELETE') AS can_delete,
+         has_table_privilege($1, c.oid, 'TRUNCATE') AS can_truncate,
+         EXISTS (
+           SELECT 1 FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) acl
+           WHERE acl.grantee = 0 AND acl.privilege_type = 'SELECT'
+         ) AS public_can_select
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relname = ANY($2::text[]) AND c.relkind = 'r'
+       ORDER BY c.relname`,
+      [migrationApiTestRole, ["league_standings_rule_versions", "league_standings_rule_events", "league_standings_result_decisions"]]
+    );
+    assert.equal(standingsPrivileges.rows.length, 3);
+    assert.ok(standingsPrivileges.rows.every((row) => row.can_select && row.can_insert),
+      "A separately configured API role receives the required standings reads and audited inserts.");
+    assert.ok(standingsPrivileges.rows.every((row) => !row.can_update && !row.can_delete && !row.can_truncate),
+      "The API role cannot rewrite or truncate standings history.");
+    assert.ok(standingsPrivileges.rows.every((row) => !row.public_can_select),
+      "Standings configuration and decisions are not readable by PUBLIC.");
+    const standingsRoleReader = await database.connect();
+    try {
+      await standingsRoleReader.query(`SET ROLE "${migrationApiTestRole}"`);
+      for (const table of ["league_standings_rule_versions", "league_standings_rule_events", "league_standings_result_decisions"]) {
+        await standingsRoleReader.query(`SELECT count(*) FROM public.${table}`);
+      }
+    } finally {
+      await standingsRoleReader.query("RESET ROLE");
+      standingsRoleReader.release();
+    }
 
     const founderAfterUpgrade = await database.query(
       "SELECT user_id, assignment_type FROM platform_roles WHERE role = 'super_admin'"
@@ -720,6 +828,17 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       (error) => error.code === "55000" && error.constraint === "platform_role_events_append_only",
       "Founder audit history cannot be deleted."
     );
+    const recoveryAssignmentsBeforeRollback = await database.query(
+      `SELECT id, user_id, role, assignment_type, granted_by, granted_at
+       FROM platform_roles WHERE role='super_admin' ORDER BY assignment_type, user_id`
+    );
+    const recoveryEventsBeforeRollback = await database.query(
+      `SELECT id, target_user_id, role, action, assignment_type, actor_user_id, reason, created_at
+       FROM platform_role_events WHERE role='super_admin' ORDER BY target_user_id, action, id`
+    );
+    // At this point migration 014 is latest: these downs target 014, 013, and 012.
+    // The next down is the one that must be rejected by migration 011's recovery guard.
+    await runLatestApplicationMigration("down");
     await runLatestApplicationMigration("down");
     await runLatestApplicationMigration("down");
     const migration011Rollback = runLatestApplicationMigration("down");
@@ -733,8 +852,190 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     );
     assert.match(latestMigration.rows[0].name, /^011_backup_super_admin$/,
       "A blocked 011 rollback leaves the tested role schema in place.");
+    const recoveryAssignmentsAfterRollback = await database.query(
+      `SELECT id, user_id, role, assignment_type, granted_by, granted_at
+       FROM platform_roles WHERE role='super_admin' ORDER BY assignment_type, user_id`
+    );
+    const recoveryEventsAfterRollback = await database.query(
+      `SELECT id, target_user_id, role, action, assignment_type, actor_user_id, reason, created_at
+       FROM platform_role_events WHERE role='super_admin' ORDER BY target_user_id, action, id`
+    );
+    assert.deepEqual(recoveryAssignmentsAfterRollback.rows, recoveryAssignmentsBeforeRollback.rows,
+      "A refused migration-011 rollback preserves the founder and recovery assignments exactly.");
+    assert.deepEqual(recoveryEventsAfterRollback.rows, recoveryEventsBeforeRollback.rows,
+      "A refused migration-011 rollback preserves immutable Super Admin audit history exactly.");
+    const migration011ProtectionSchema = await database.query(
+      `SELECT
+         (SELECT count(*)::integer FROM information_schema.columns
+          WHERE table_schema='public' AND table_name=ANY($1::text[]) AND column_name='assignment_type') AS assignment_columns,
+         (SELECT count(*)::integer FROM pg_constraint WHERE conname=ANY($2::text[])) AS protected_constraints,
+         (SELECT count(*)::integer FROM pg_trigger WHERE tgname=ANY($3::text[]) AND NOT tgisinternal) AS protection_triggers,
+         to_regclass('public.platform_roles_super_admin_slot_unique') IS NOT NULL AS slot_index,
+         (SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname='public' AND p.proname=ANY($4::text[])) AS guard_functions`,
+      [
+        ["platform_roles", "platform_role_events"],
+        ["platform_roles_assignment_type_allowed", "platform_roles_super_admin_grantor", "platform_role_events_action_allowed"],
+        ["platform_roles_super_admin_guard", "platform_role_events_super_admin_guard", "platform_roles_super_admin_audit_required"],
+        ["breakdish_super_admin_assignment_guard", "breakdish_super_admin_event_guard", "breakdish_super_admin_audit_required"]
+      ]
+    );
+    assert.deepEqual(migration011ProtectionSchema.rows, [{
+      assignment_columns: 2,
+      protected_constraints: 3,
+      protection_triggers: 3,
+      slot_index: true,
+      guard_functions: 3
+    }], "The rejected rollback leaves the complete migration-011 protection schema intact.");
     await runLatestApplicationMigration("up");
     await runLatestApplicationMigration("up");
+    await runLatestApplicationMigration("up");
+    const eventDataBeforeMigration = await database.query(
+      `SELECT (SELECT count(*)::integer FROM matches) AS matches,
+              (SELECT count(*)::integer FROM match_frames) AS frames,
+              (SELECT count(*)::integer FROM match_audit_events) AS audit_events`
+    );
+    const legacyEventIds = await database.query("SELECT id,status FROM tournament_events ORDER BY id");
+    // Seed privileges the migration must preserve exactly. The role exists
+    // only in this disposable integration database and has no login.
+    await database.query(
+      `GRANT SELECT (id) ON public.matches TO "${migrationApiTestRole}" WITH GRANT OPTION`
+    );
+    await database.query(
+      `GRANT SELECT ON public.competition_entries TO "${migrationApiTestRole}"`
+    );
+    const apiRoleBeforeEventMigration = process.env.API_DATABASE_ROLE;
+    process.env.API_DATABASE_ROLE = migrationApiTestRole;
+    try {
+      await runLatestApplicationMigration("up");
+    } finally {
+      if (apiRoleBeforeEventMigration === undefined) delete process.env.API_DATABASE_ROLE;
+      else process.env.API_DATABASE_ROLE = apiRoleBeforeEventMigration;
+    }
+    const persistedEventMigration = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC,id DESC LIMIT 1"
+    );
+    assert.equal(persistedEventMigration.rows[0].name,"015_persisted_tournament_events");
+    const migration015AclSnapshot = await database.query(
+      `SELECT api_role_oid::text, before_acl_state, after_acl_state
+         FROM public.breakdish_migration_015_acl_snapshot WHERE singleton`
+    );
+    assert.equal(migration015AclSnapshot.rowCount, 1,
+      "Migration 015 records one explicit, private pre/post ACL snapshot.");
+    const savedMatchesIdAcl = migration015AclSnapshot.rows[0].before_acl_state.find((entry) =>
+      entry.kind === "column" && entry.relationName === "matches" && entry.columnName === "id");
+    assert.ok(savedMatchesIdAcl.acl.some((entry) =>
+      entry[1] === migration015AclSnapshot.rows[0].api_role_oid &&
+      entry[2] === "SELECT" && entry[3] === true),
+    "The pre-migration snapshot retains the API role's existing column grant option.");
+    const savedCompetitionEntriesAcl = migration015AclSnapshot.rows[0].before_acl_state.find((entry) =>
+      entry.kind === "relation" && entry.relationName === "competition_entries");
+    assert.ok(savedCompetitionEntriesAcl.acl.some((entry) =>
+      entry[1] === migration015AclSnapshot.rows[0].api_role_oid &&
+      entry[2] === "SELECT" && entry[3] === false),
+    "The pre-migration snapshot retains the API role's existing table grant.");
+    const eventDataAfterMigration = await database.query(
+      `SELECT (SELECT count(*)::integer FROM matches) AS matches,
+              (SELECT count(*)::integer FROM match_frames) AS frames,
+              (SELECT count(*)::integer FROM match_audit_events) AS audit_events`
+    );
+    assert.deepEqual(eventDataAfterMigration.rows,eventDataBeforeMigration.rows,
+      "Migration 015 does not rewrite or remove existing matches, frames or audit history.");
+    if (legacyEventIds.rowCount) {
+      const legacyPublication = await database.query(
+        "SELECT count(*)::integer AS unpublished FROM tournament_events WHERE id=ANY($1::uuid[]) AND publication_status='unpublished'",
+        [legacyEventIds.rows.map((row)=>row.id)]
+      );
+      assert.equal(legacyPublication.rows[0].unpublished,legacyEventIds.rowCount,
+        "Every pre-existing event remains unpublished after migration for administrator review.");
+    }
+
+    // No event records have been created yet, so this isolated up/down/up
+    // sequence verifies ACL restoration before exercising the persisted API.
+    await database.query(
+      `GRANT DELETE ON public.matches TO "${migrationApiTestRole}"`
+    );
+    await assert.rejects(runLatestApplicationMigration("down"),
+      "Migration 015 DOWN refuses an ACL changed after its snapshot.");
+    const migrationAfterRejected015Down = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC,id DESC LIMIT 1"
+    );
+    assert.equal(migrationAfterRejected015Down.rows[0].name,"015_persisted_tournament_events",
+      "A refused rollback leaves migration 015 installed.");
+    await database.query(
+      `REVOKE DELETE ON public.matches FROM "${migrationApiTestRole}"`
+    );
+    await runLatestApplicationMigration("down");
+    const migrationAfter015Down = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC,id DESC LIMIT 1"
+    );
+    assert.equal(migrationAfter015Down.rows[0].name,"014_versioned_league_standings");
+    const restoredEventAcl = await database.query(
+      `SELECT has_column_privilege($1,'public.matches','id','SELECT') AS preserved_match_id_select,
+              EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                JOIN pg_attribute a ON a.attrelid=c.oid
+                CROSS JOIN LATERAL aclexplode(a.attacl) acl
+                WHERE n.nspname='public' AND c.relname='matches' AND a.attname='id'
+                  AND acl.grantee=(SELECT oid FROM pg_roles WHERE rolname=$1)
+                  AND acl.privilege_type='SELECT' AND acl.is_grantable
+              ) AS preserved_match_id_grant_option,
+              has_table_privilege($1,'public.competition_entries','SELECT') AS preserved_entries_select,
+              has_table_privilege($1,'public.competition_entries','INSERT') AS removed_entries_insert,
+              has_table_privilege($1,'public.competition_entries','UPDATE') AS removed_entries_update`,
+      [migrationApiTestRole]
+    );
+    assert.deepEqual(restoredEventAcl.rows[0], {
+      preserved_match_id_select: true,
+      preserved_match_id_grant_option: true,
+      preserved_entries_select: true,
+      removed_entries_insert: false,
+      removed_entries_update: false
+    }, "Migration 015 DOWN removes only its own grants and preserves prior grants and grant options.");
+    const apiRoleBeforeEventReapply = process.env.API_DATABASE_ROLE;
+    process.env.API_DATABASE_ROLE = migrationApiTestRole;
+    try {
+      await runLatestApplicationMigration("up");
+    } finally {
+      if (apiRoleBeforeEventReapply === undefined) delete process.env.API_DATABASE_ROLE;
+      else process.env.API_DATABASE_ROLE = apiRoleBeforeEventReapply;
+    }
+    const reappliedEventMigration = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC,id DESC LIMIT 1"
+    );
+    assert.equal(reappliedEventMigration.rows[0].name,"015_persisted_tournament_events",
+      "Migration 015 is reapplied after its empty-schema rollback regression.");
+    const apiRoleBeforePracticeInvitationMigration = process.env.API_DATABASE_ROLE;
+    process.env.API_DATABASE_ROLE = migrationApiTestRole;
+    try {
+      await runLatestApplicationMigration("up");
+    } finally {
+      if (apiRoleBeforePracticeInvitationMigration === undefined) delete process.env.API_DATABASE_ROLE;
+      else process.env.API_DATABASE_ROLE = apiRoleBeforePracticeInvitationMigration;
+    }
+    const practiceInvitationMigration = await database.query(
+      "SELECT name FROM breakdish_app_migrations ORDER BY run_on DESC,id DESC LIMIT 1"
+    );
+    assert.equal(practiceInvitationMigration.rows[0].name,"016_practice_invitations",
+      "Migration 016 follows the verified 015 ACL rollback round-trip before ordinary Practice scenarios.");
+    const practiceInvitationPrivileges = await database.query(
+      `SELECT has_table_privilege($1,'public.practice_invitations','SELECT') AS can_select,
+              has_column_privilege($1,'public.practice_invitations','creator_user_id','INSERT') AS can_insert_creator,
+              has_column_privilege($1,'public.practice_invitations','token_digest','INSERT') AS can_insert_digest,
+              has_column_privilege($1,'public.practice_invitations','token_digest','UPDATE') AS can_update_digest,
+              has_column_privilege($1,'public.matches','practice_invitation_id','INSERT') AS can_link_match,
+              has_table_privilege($1,'public.practice_invitations','DELETE') AS can_delete,
+              has_table_privilege($1,'public.practice_invitations','TRUNCATE') AS can_truncate,
+              has_table_privilege($1,'public.practice_invitation_events','SELECT') AS can_read_audit`
+      , [migrationApiTestRole]
+    );
+    assert.deepEqual(practiceInvitationPrivileges.rows[0], {
+      can_select: true, can_insert_creator: true, can_insert_digest: true,
+      can_update_digest: false, can_link_match: true, can_delete: false,
+      can_truncate: false, can_read_audit: false
+    }, "The API role receives only invitation lifecycle access and cannot rewrite tokens or read private audit history.");
+
+
     const retainedRoleHistory = await database.query(
       "SELECT action, actor_user_id, reason FROM platform_role_events WHERE target_user_id=$1 AND role='platform_admin' ORDER BY created_at",
       [platformAdminUserId]
@@ -1496,6 +1797,21 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       method: "POST", headers: { cookie: sessionCookie, "content-type": "application/json", "x-forwarded-for": nextMatchMutationTestIp(), ...extraHeaders },
       body: JSON.stringify(body)
     });
+    const createPracticeThroughInvitation = async ({ creatorCookie = firstUserCookie, recipientCookie = secondUserCookie,
+      raceTo = 1, frames, framePattern, formatName = "Local Practice invitation" }) => {
+      const issue = await matchPostJson("/api/me/practice-invitations", creatorCookie, {
+        raceTo, ...(frames ? { frames } : {}), ...(framePattern ? { framePattern } : {}), formatName
+      });
+      assert.equal(issue.status, 201, await issue.clone().text());
+      const issued = await issue.json();
+      assert.equal(typeof issued.shareToken, "string");
+      const accepted = await matchPostJson("/api/practice-invitations/respond", recipientCookie,
+        { token: issued.shareToken, decision: "accept" });
+      assert.equal(accepted.status, 200, await accepted.clone().text());
+      const confirmed = await matchPostJson(`/api/me/practice-invitations/${issued.invitation.id}/confirm`, creatorCookie, {});
+      assert.equal(confirmed.status, 201, await confirmed.clone().text());
+      return { match: (await confirmed.json()).match, invitationId: issued.invitation.id };
+    };
     const matchPutJson = (path, sessionCookie, body) => fetchFromSite(path, {
       method: "PUT", headers: { cookie: sessionCookie, "content-type": "application/json", "x-forwarded-for": nextMatchMutationTestIp() },
       body: JSON.stringify(body)
@@ -1774,7 +2090,7 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     const publicRoundMatch = (await listedRoundMatch.json()).matches.find((match) => match.id === teamSaved.matches[0].id);
     assert.equal(publicRoundMatch?.roundNumber, teamSaved.matches[0].roundNumber,
       "Match Centre listing exposes the saved round identifier.");
-    const detailedRoundMatch = await fetchFromSite(`/api/matches/${teamSaved.matches[0].id}`);
+    const detailedRoundMatch = await fetchFromSite(`/api/matches/${teamSaved.matches[0].id}`, { headers: { cookie: firstUserCookie } });
     assert.equal((await detailedRoundMatch.json()).match.roundNumber, teamSaved.matches[0].roundNumber,
       "Match details expose the saved round identifier.");
     await assert.rejects(
@@ -1923,6 +2239,11 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     };
     response = await matchPostJson("/api/matches", "", { type: "practice" });
     assert.equal(response.status, 401, "Anonymous users cannot create matches.");
+    response = await matchPostJson("/api/matches", firstUserCookie, {
+      type: "practice", raceTo: 1, frames: [{ type: "singles" }],
+      participants: [{ userId: firstUserId, side: 1 }, { userId: secondProfile.userId, side: 2 }]
+    });
+    assert.equal(response.status, 403, "Ordinary players cannot bypass partner consent by submitting arbitrary participant IDs.");
     response = await matchPostJson("/api/matches", thirdUserCookie, { type: "team_league", leagueId: approval.league.id, seasonId: matchSeason.id });
     assert.equal(response.status, 403, "League members cannot create fixtures without manager permission.");
 
@@ -1966,22 +2287,27 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       "Public and viewer-scoped match details are not cached.");
     let matchDetail = await response.json();
     assert.equal(matchDetail.match.type, "team_league");
-    assert.equal(matchDetail.frames.length, 5);
     assert.equal(matchDetail.match.status, "scheduled");
-    assert.equal(matchDetail.permissions.canOperate, false, "Anonymous scheduled-match viewers receive no operator permission.");
-    assert.equal(matchDetail.permissions.canStart, false);
-    assert.equal(matchDetail.permissions.canScore, false);
-    assert.ok(matchDetail.frames.every((frame) => frame.playersVisible === false && frame.players.length === 0),
-      "Scheduled match details expose no unpublished frame selections.");
+    assert.equal(matchDetail.publicSummary, true, "Anonymous viewers receive the minimal public scoreboard projection.");
+    assert.deepEqual(Object.keys(matchDetail).sort(), ["match", "publicSummary"],
+      "Public scheduled details contain only the allowlisted match summary.");
+    assert.equal(matchDetail.permissions, undefined, "Public summary responses contain no permission object.");
+    assert.doesNotMatch(JSON.stringify(matchDetail), /framesTotal|framesRemaining|permissions|confirmations|disputes/i);
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).permissions.canStart, true,
+    const participantScheduledDetail = await response.json();
+    assert.equal(participantScheduledDetail.permissions.canViewDetails, true);
+    assert.equal(participantScheduledDetail.permissions.canStart, true,
       "A registered player in a competing team may operate and start their scheduled fixture.");
+    assert.equal(participantScheduledDetail.frames.length, 5,
+      "Authorised match-side players retain the detailed scheduled match view.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: fifthUserCookie } });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).permissions.canOperate, false,
-      "An unrelated signed-in user receives a spectator-only scheduled match view.");
-    assert.deepEqual(matchDetail.frames.map((frame) => frame.type), formatV1Frames.map((frame) => frame.type));
+    const unrelatedScheduledDetail = await response.json();
+    assert.equal(unrelatedScheduledDetail.publicSummary, true,
+      "An unrelated signed-in viewer receives the same minimal public scheduled scoreboard.");
+    assert.deepEqual(Object.keys(unrelatedScheduledDetail).sort(), ["match", "publicSummary"]);
+    assert.deepEqual(participantScheduledDetail.frames.map((frame) => frame.type), formatV1Frames.map((frame) => frame.type));
     const storedSnapshot = await database.query(
       `SELECT s.template_version, count(sf.frame_number)::integer AS frame_count
        FROM match_format_snapshots s JOIN match_format_snapshot_frames sf ON sf.snapshot_id=s.id
@@ -1994,13 +2320,13 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       name: "Single-frame revision", raceTo: 1, frames: [{ type: "singles" }]
     });
     assert.equal(response.status, 200, await response.clone().text());
-    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
+    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
     assert.equal((await response.json()).frames.length, 5, "Changing the default does not silently change an existing fixture snapshot.");
     response = await matchPostJson(`/api/matches/${matchUnderTest.id}/apply-league-format`, firstUserCookie, {});
     assert.equal(response.status, 200, await response.clone().text());
-    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
+    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
     assert.equal((await response.json()).frames.length, 1, "An explicitly selected future match receives the current format only.");
-    response = await fetchFromSite(`/api/matches/${untouchedFutureMatch.id}`);
+    response = await fetchFromSite(`/api/matches/${untouchedFutureMatch.id}`, { headers: { cookie: firstUserCookie } });
     assert.equal((await response.json()).frames.length, 5, "Updating one selected match leaves another future fixture unchanged.");
     const expectedFutureFixtures = await database.query(
       `SELECT count(*)::integer AS count FROM matches m
@@ -2016,7 +2342,7 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(response.status, 200, await response.clone().text());
     assert.equal((await response.json()).format.updatedMatches, expectedFutureFixtures.rows[0].count,
       "League administrators can apply a new revision to all future unplayed fixtures.");
-    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
+    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
     assert.equal((await response.json()).frames.length, 5);
 
     const changedSchedule = new Date(Date.now() + 45 * 86400000).toISOString();
@@ -2148,9 +2474,10 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: fifthUserCookie } });
     assert.equal(response.status, 200);
     let spectatorMatchDetail = await response.json();
-    assert.equal(spectatorMatchDetail.permissions.canOperate, false);
-    assert.equal(spectatorMatchDetail.permissions.canScore, false,
-      "An unrelated signed-in user remains unable to operate an in-progress match.");
+    assert.equal(spectatorMatchDetail.publicSummary, true,
+      "An unrelated signed-in viewer receives only the public score/status projection.");
+    assert.equal(spectatorMatchDetail.permissions, undefined,
+      "Unrelated viewers receive no scorer capability or private permission data.");
     response = await matchPutJson(`/api/matches/${matchUnderTest.id}/frames/1/result`, "", { outcome: "played", winnerSide: 1 });
     assert.equal(response.status, 401, "Anonymous spectators cannot submit a score directly to the API.");
     response = await matchPutJson(`/api/matches/${matchUnderTest.id}/frames/1/result`, fifthUserCookie, { outcome: "played", winnerSide: 1 });
@@ -2165,17 +2492,18 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(response.status, 200, await response.clone().text());
     assert.match(response.headers.get("cache-control"), /no-store/i);
     let livePayload = await response.json();
-    assert.ok(Number.isFinite(Date.parse(livePayload.serverTime)), "The live feed supplies the server clock used by viewers.");
     let liveFixture = livePayload.matches.find((item) => item.id === matchUnderTest.id);
     assert.ok(liveFixture, "Anonymous visitors can read public in-progress matches.");
-    assert.equal(liveFixture.status, "in_progress");
-    assert.equal(new Date(liveFixture.startedAt).toISOString(), new Date(startedDetail.match.startedAt).toISOString(),
-      "The live feed and detail page share the server-side started_at timestamp.");
+    assert.equal(liveFixture.status, "live");
+    assert.equal(liveFixture.publicSummary, true);
+    assert.equal(liveFixture.startedAt, undefined, "Public Live Matches do not expose timer boundaries.");
     assert.equal(liveFixture.homeTeam, homeMatchTeam.name);
     assert.equal(liveFixture.awayTeam, awayMatchTeam.name);
-    assert.equal(liveFixture.currentFrame.number, 1);
+    assert.equal(liveFixture.currentFrame, undefined, "Public Live Matches do not expose frame numbers or individual frames.");
+    assert.doesNotMatch(JSON.stringify(liveFixture), /winnerSide|frame|dish|players|userId/i);
     assert.ok(!livePayload.matches.some((item) => item.id === untouchedFutureMatch.id), "Scheduled fixtures do not appear as live.");
-    assert.ok(livePayload.matches.every((item) => item.status === "in_progress"), "The Live Matches endpoint returns only in-progress status.");
+    assert.ok(livePayload.matches.every((item) => item.status === "live"),
+      "The public Live Matches projection uses only the supported simple status label.");
     response = await matchPutJson(`/api/matches/${matchUnderTest.id}/format`, firstUserCookie, {
       name: "Too late", raceTo: 1, frames: [{ type: "singles" }]
     });
@@ -2190,7 +2518,7 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       name: "Future fixtures only", raceTo: 1, frames: [{ type: "singles" }], applyToFuture: true
     });
     assert.equal(response.status, 200, await response.clone().text());
-    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
+    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
     assert.equal((await response.json()).frames.length, 5,
       "Applying the new league default to future fixtures leaves a started match snapshot unchanged.");
     const setFrameSide = async (matchId, frame, side, selection) => {
@@ -2212,13 +2540,11 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     };
 
     const createRaceToThreePractice = async (label) => {
-      const created = await matchPostJson("/api/matches", firstUserCookie, {
-        type: "practice", raceTo: 3, formatName: label,
-        participants: [{ userId: firstUserId, side: 1 }, { userId: secondProfile.userId, side: 2 }],
+      const created = await createPracticeThroughInvitation({
+        raceTo: 3, formatName: label,
         frames: Array.from({ length: 5 }, () => ({ type: "singles" }))
       });
-      assert.equal(created.status, 201, await created.clone().text());
-      const match = (await created.json()).match;
+      const match = created.match;
       assert.equal(match.raceTo, 3);
       assert.equal(match.framesTotal, 5);
       const started = await matchPostJson(`/api/matches/${match.id}/start`, firstUserCookie, {});
@@ -2258,6 +2584,14 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     const raceThreeZero = await createRaceToThreePractice("Race to three — 3–0");
     let scoreSnapshot = await enterRaceFrame(raceThreeZero.id, 1, 1);
     assert.deepEqual([scoreSnapshot.match.homeScore, scoreSnapshot.match.awayScore], [1, 0]);
+    const originalFrameOneBoundary = scoreSnapshot.frames[0].completedAt;
+    assert.equal(scoreSnapshot.frames[0].timingStatus, "recorded",
+      "Frame 1 duration starts from the authoritative match-start boundary.");
+    assert.ok(Number.isFinite(scoreSnapshot.frames[0].durationMilliseconds));
+    scoreSnapshot = await recordFrame(raceThreeZero.id, 1, { outcome: "played", winnerSide: 2 }, secondUserCookie);
+    assert.equal(scoreSnapshot.frames[0].completedAt, originalFrameOneBoundary,
+      "Correcting a completed frame changes its result but preserves its original timing boundary.");
+    assert.equal(scoreSnapshot.frames[0].timingStatus, "recorded");
     response = await fetchFromSite(`/api/matches/${raceThreeZero.id}/frames/1/result`, {
       method: "DELETE", headers: { cookie: firstUserCookie }
     });
@@ -2276,8 +2610,12 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       [raceThreeZero.id]
     );
     assert.equal(duplicateRaceAudit.rows[0].count, 2, "Only the first recording and the post-retraction re-record are audited as new results.");
-    await enterRaceFrame(raceThreeZero.id, 2, 1);
+    scoreSnapshot = await enterRaceFrame(raceThreeZero.id, 2, 1);
+    assert.equal(scoreSnapshot.frames[1].timingStatus, "recorded",
+      "A later frame duration begins at the preceding completed frame boundary.");
+    assert.ok(Number.isFinite(scoreSnapshot.frames[1].durationMilliseconds));
     scoreSnapshot = await enterRaceFrame(raceThreeZero.id, 3, 1);
+    const frameThreeBoundary = scoreSnapshot.frames[2].completedAt;
     assert.equal(scoreSnapshot.match.status, "awaiting_confirmation", "Race to 3 reaches confirmation at 3–0 without playing the two remaining frames.");
     assert.equal(scoreSnapshot.match.framesCompleted, 3);
     assert.equal(scoreSnapshot.match.framesRemaining, 2);
@@ -2304,6 +2642,8 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(response.status, 200, await response.clone().text());
     scoreSnapshot = await response.json();
     assert.deepEqual([scoreSnapshot.match.homeScore, scoreSnapshot.match.awayScore], [2, 1]);
+    assert.equal(scoreSnapshot.frames[2].completedAt, frameThreeBoundary,
+      "An authorised disputed winner correction preserves the recorded timing boundary.");
     assert.equal(scoreSnapshot.match.status, "disputed",
       "A score correction remains inside the dispute and cannot silently resume the match.");
     response = await matchPostJson(
@@ -2333,6 +2673,8 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     scoreSnapshot = await recordFrame(raceThreeZero.id, 3, { outcome: "played", winnerSide: 1 });
     assert.equal(scoreSnapshot.match.status, "awaiting_confirmation");
     assert.deepEqual([scoreSnapshot.match.homeScore, scoreSnapshot.match.awayScore], [3, 0]);
+    assert.equal(scoreSnapshot.frames[2].completedAt, frameThreeBoundary,
+      "The replayed winner correction does not overwrite the frame's original completion boundary.");
     const replayFrameSelectionsAfter = await database.query(
       `SELECT side,slot_number,user_id FROM match_frame_players
        WHERE match_id=$1 AND frame_number=3 ORDER BY side,slot_number`,
@@ -2440,22 +2782,25 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       "An organiser without match-scoring permission cannot view confidential future selections in the audit API.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
     spectatorMatchDetail = await response.json();
-    assert.equal(spectatorMatchDetail.frames[0].playersVisible, true,
-      "The active frame's player selections are public to spectators.");
-    assert.equal(spectatorMatchDetail.frames[1].playersVisible, false);
-    assert.deepEqual(spectatorMatchDetail.frames[1].players, [],
-      "Anonymous detail responses omit upcoming player IDs and names even after they are selected.");
+    assert.equal(spectatorMatchDetail.publicSummary, true);
+    assert.deepEqual(Object.keys(spectatorMatchDetail).sort(), ["match", "publicSummary"],
+      "Anonymous detail responses omit all frame results and player selections, including the active frame.");
+    assert.doesNotMatch(JSON.stringify(spectatorMatchDetail), new RegExp(fourthProfile.userId),
+      "Anonymous match details contain no participant identifiers.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: fifthUserCookie } });
     spectatorMatchDetail = await response.json();
-    assert.deepEqual(spectatorMatchDetail.frames[1].players, [],
-      "Unrelated authenticated viewers receive the same redacted upcoming-frame response.");
+    assert.equal(spectatorMatchDetail.publicSummary, true,
+      "Unrelated authenticated viewers receive the same restricted public summary.");
+    assert.deepEqual(Object.keys(spectatorMatchDetail).sort(), ["match", "publicSummary"]);
     response = await fetchFromSite("/api/matches/live");
     livePayload = await response.json();
     liveFixture = livePayload.matches.find((item) => item.id === matchUnderTest.id);
-    assert.equal(liveFixture.currentFrame.number, 1,
-      "The public Live Matches feed continues to expose only the active frame.");
-    assert.doesNotMatch(JSON.stringify(liveFixture.currentFrame), new RegExp(fourthProfile.userId),
-      "The public Live Matches response does not leak an unpublished future-frame selection.");
+    assert.equal(liveFixture.publicSummary, true);
+    assert.equal(liveFixture.currentFrame, undefined,
+      "The public Live Matches feed contains no frame information.");
+    assert.equal(liveFixture.startedAt, undefined);
+    assert.doesNotMatch(JSON.stringify(liveFixture), new RegExp(fourthProfile.userId),
+      "The public Live Matches response contains no player IDs or unpublished selections.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: sixthUserCookie } });
     const organizerMatchDetail = await response.json();
     assert.equal(organizerMatchDetail.permissions.canScore, false,
@@ -2467,7 +2812,7 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.deepEqual(organizerMatchDetail.frames[1].players, []);
     response = await matchPutJson(`/api/matches/${matchUnderTest.id}/frames/1/players`, thirdUserCookie, { side: 2, players: [firstUserId] });
     assert.equal(response.status, 409, "A scorer cannot move a competing player onto the wrong side.");
-    response = await fetchFromSite("/api/matches/live");
+    response = await fetchFromSite("/api/matches/live", { headers: { cookie: thirdUserCookie } });
     livePayload = await response.json();
     liveFixture = livePayload.matches.find((item) => item.id === matchUnderTest.id);
     assert.deepEqual(liveFixture.currentFrame.players.map((player) => player.name), [profile.displayName, thirdProfile.displayName],
@@ -2553,14 +2898,15 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     livePayload = await response.json();
     liveFixture = livePayload.matches.find((item) => item.id === matchUnderTest.id);
     assert.deepEqual([liveFixture.homeScore, liveFixture.awayScore], [1, 0], "The live score comes from completed frame results.");
-    assert.equal(liveFixture.currentFrame.number, 2, "Completing a frame advances the live current-frame display.");
-    assert.equal(liveFixture.currentFrame.playersVisible, undefined,
-      "The live-list current-frame contract remains its existing compact public shape.");
+    assert.equal(liveFixture.publicSummary, true,
+      "The anonymous live feed continues to be a minimal public scoreboard after scoring.");
+    assert.equal(liveFixture.currentFrame, undefined,
+      "Public live polling does not expose the frame number or active player selections.");
     assert.ok(futureSelection.frames[1].players.some((player) => player.isBye),
       "An earlier authorized mutation response remains an immutable snapshot of its saved upcoming Bye.");
     assert.equal(futureSelection.frames[1].players.some((player) => player.userId === fourthProfile.userId), false,
       "Later opponent selections do not appear retroactively in that earlier response snapshot.");
-    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
+    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
     const advancedDetail = await response.json();
     assert.equal(advancedDetail.frames[1].playersVisible, true,
       "Selections become visible when their frame advances to current.");
@@ -2579,15 +2925,22 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(matchDetail.match.status, "awaiting_confirmation", "Completing all snapshot frames moves the match to confirmation, not directly to final.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).permissions.canFinalize, false, "Anonymous match viewers cannot finalize results.");
+    const anonymousConfirmationSummary = await response.json();
+    assert.equal(anonymousConfirmationSummary.publicSummary, true, "Anonymous visitors retain only the public overall result.");
+    assert.equal(anonymousConfirmationSummary.match.status, "live",
+      "An unresolved confirmation remains a simple live status in the public projection.");
+    assert.equal(anonymousConfirmationSummary.permissions, undefined, "Public viewers receive no side-confirmation or finalization permissions.");
+    assert.deepEqual(Object.keys(anonymousConfirmationSummary).sort(), ["match", "publicSummary"]);
+    assert.doesNotMatch(JSON.stringify(anonymousConfirmationSummary), /frames|confirmations|disputes|permissions|audit|startedAt/i);
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: fifthUserCookie } });
     assert.equal(response.status, 200);
-    const unrelatedMatchPermissions = (await response.json()).permissions;
-    assert.equal(unrelatedMatchPermissions.canFinalize, false, "Platform Admin status does not let an unrelated player finalize.");
-    assert.deepEqual(unrelatedMatchPermissions.retractableSides, [], "An unrelated Platform Admin cannot retract a side confirmation.");
+    const unrelatedConfirmationSummary = await response.json();
+    assert.equal(unrelatedConfirmationSummary.publicSummary, true, "Unrelated signed-in viewers receive the same public-only projection.");
+    assert.equal(unrelatedConfirmationSummary.permissions, undefined, "Unrelated users receive no private permission details.");
+    assert.deepEqual(Object.keys(unrelatedConfirmationSummary).sort(), ["match", "publicSummary"]);
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: otherLeaguePlayerCookie } });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).permissions.canFinalize, false,
+    assert.equal((await response.json()).publicSummary, true,
       "An administrator of a different league cannot finalize this competition's match.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: thirdUserCookie } });
     assert.equal((await response.json()).permissions.canFinalize, true, "A registered player on a competing side can finalize.");
@@ -2636,7 +2989,10 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     response = await matchPostJson(`/api/matches/${matchUnderTest.id}/finalize`, otherLeaguePlayerCookie, {});
     assert.equal(response.status, 403, "An administrator of a different league cannot finalize this result.");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
-    assert.equal((await response.json()).match.status, "awaiting_confirmation", "Rejected finalization attempts leave the result awaiting confirmation.");
+    const stillPendingPublic = await response.json();
+    assert.equal(stillPendingPublic.publicSummary, true);
+    assert.equal(stillPendingPublic.match.status, "live",
+      "Rejected finalization attempts leave the public status live without exposing internal confirmation state.");
     const concurrentFinalizations = await Promise.all([
       matchPostJson(`/api/matches/${matchUnderTest.id}/finalize`, secondUserCookie, {}),
       matchPostJson(`/api/matches/${matchUnderTest.id}/finalize`, thirdUserCookie, {})
@@ -2647,9 +3003,16 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(matchDetail.match.status, "completed");
     response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`);
     const completedPublicDetail = await response.json();
-    assert.equal(completedPublicDetail.permissions.canScore, false, "A completed match is read-only even for a competing player.");
-    assert.ok(completedPublicDetail.frames.every((frame) => frame.playersVisible === true),
-      "Completed matches retain public frame participants for historical review.");
+    assert.equal(completedPublicDetail.publicSummary, true,
+      "Completed competitive match details stay minimal for public viewers.");
+    assert.equal(completedPublicDetail.match.status, "completed");
+    assert.deepEqual(Object.keys(completedPublicDetail).sort(), ["match", "publicSummary"],
+      "Public historic detail does not expose frame results or achievements.");
+    response = await fetchFromSite(`/api/matches/${matchUnderTest.id}`, { headers: { cookie: firstUserCookie } });
+    const completedParticipantDetail = await response.json();
+    assert.equal(completedParticipantDetail.permissions.canViewDetails, true,
+      "Authorised participants retain completed historical match details.");
+    assert.ok(completedParticipantDetail.frames.length > 0);
     response = await matchPutJson(`/api/matches/${matchUnderTest.id}/frames/1/result`, thirdUserCookie, { outcome: "played", winnerSide: 2 });
     assert.equal(response.status, 403, "A regular competing player cannot mutate a completed result through the scorer endpoint.");
     response = await fetchFromSite("/api/matches/live");
@@ -2683,48 +3046,6 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     const officialTeamStats = await database.query("SELECT matches_played, matches_won, matches_lost FROM official_competitive_player_statistics WHERE user_id=$1", [firstUserId]);
     assert.equal(Number(officialTeamStats.rows[0].matches_played), 1);
     assert.equal(Number(officialTeamStats.rows[0].matches_lost), 1, "The official match winner is derived from the frame winners.");
-
-    response = await matchPostJson("/api/tournaments", fifthUserCookie, { name: `Local Flyer ${crypto.randomUUID()}`, venue: "Test room" });
-    assert.equal(response.status, 201, await response.clone().text());
-    const tournamentEvent = (await response.json()).event;
-    response = await matchPostJson("/api/matches", fifthUserCookie, {
-      type: "tournament_flyer", tournamentEventId: tournamentEvent.id,
-      raceTo: 1, frames: [{ type: "doubles" }],
-      participants: [
-        { userId: firstUserId, side: 1 }, { userId: secondProfile.userId, side: 1 },
-        { userId: thirdProfile.userId, side: 2 }, { userId: fourthProfile.userId, side: 2 }
-      ]
-    });
-    assert.equal(response.status, 201, await response.clone().text());
-    const flyerMatch = (await response.json()).match;
-    assert.equal(flyerMatch.type, "tournament_flyer");
-    response = await matchPostJson(`/api/matches/${flyerMatch.id}/start`, firstUserCookie, {});
-    assert.equal(response.status, 200);
-    response = await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/players`, firstUserCookie, { side: 1, bye: true, players: [firstUserId] });
-    assert.equal(response.status, 400, "The API rejects a partial Doubles Bye before it writes a selection.");
-    await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/players`, firstUserCookie, { side: 1, bye: true, players: [] }).then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
-    await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/players`, firstUserCookie, { side: 2, players: [thirdProfile.userId, fourthProfile.userId] }).then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
-    response = await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/result`, firstUserCookie, { outcome: "bye" });
-    assert.equal(response.status, 200, await response.clone().text());
-    const fullDoublesBye = (await response.json()).frames[0];
-    assert.equal(fullDoublesBye.outcome, "bye");
-    assert.equal(fullDoublesBye.winnerSide, 2, "A full Doubles Bye awards the frame to the valid opposing pair.");
-    await matchPostJson(`/api/matches/${flyerMatch.id}/confirm`, firstUserCookie, { side: 1 })
-      .then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
-    await matchPostJson(`/api/matches/${flyerMatch.id}/confirm`, thirdUserCookie, { side: 2 })
-      .then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
-    response = await matchPostJson("/api/tournaments", otherLeaguePlayerCookie, { name: `Unrelated Flyer ${crypto.randomUUID()}` });
-    assert.equal(response.status, 201, await response.clone().text());
-    const unrelatedTournament = (await response.json()).event;
-    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`, { headers: { cookie: fifthUserCookie } });
-    assert.equal((await response.json()).permissions.canFinalize, true,
-      "The tournament event creator can finalize a match even when not a recorded player.");
-    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`, { headers: { cookie: otherLeaguePlayerCookie } });
-    assert.equal((await response.json()).permissions.canFinalize, false,
-      "An organiser of a different tournament event cannot finalize this match.");
-    response = await matchPostJson(`/api/matches/${flyerMatch.id}/finalize`, fifthUserCookie, {});
-    assert.equal(response.status, 200, "The exact tournament organiser may finalize after both sides confirm.");
-    assert.notEqual(tournamentEvent.id, unrelatedTournament.id);
 
     response = await fetchFromSite(`/api/leagues/${approval.league.id}/seasons/${matchSeason.id}/doubles-entries`);
     assert.equal(response.status, 401, "Anonymous users cannot enumerate registered Doubles League pairs.");
@@ -2845,7 +3166,7 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(response.status, 403, "Only players in the two recorded Doubles entries can start that fixture.");
     response = await matchPostJson(`/api/matches/${playingDoublesMatch.id}/start`, secondUserCookie, {});
     assert.equal(response.status, 200);
-    response = await fetchFromSite("/api/matches/live");
+    response = await fetchFromSite("/api/matches/live", { headers: { cookie: secondUserCookie } });
     livePayload = await response.json();
     const liveDoublesMatch = livePayload.matches.find((item) => item.id === playingDoublesMatch.id);
     assert.ok(liveDoublesMatch);
@@ -2943,7 +3264,7 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     await matchPutJson(`/api/matches/${singlesMatch.id}/frames/1/players`, secondUserCookie, { side: 2, players: [secondProfile.userId] }).then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
     response = await matchPutJson(`/api/matches/${singlesMatch.id}/frames/1/players`, firstUserCookie, { side: 1, players: [thirdProfile.userId] });
     assert.equal(response.status, 409, "Singles scorers cannot substitute another active league member for the recorded entrant.");
-    response = await fetchFromSite("/api/matches/live");
+    response = await fetchFromSite("/api/matches/live", { headers: { cookie: firstUserCookie } });
     livePayload = await response.json();
     const liveSinglesMatch = livePayload.matches.find((item) => item.id === singlesMatch.id);
     assert.equal(liveSinglesMatch.homeSideName, profile.displayName);
@@ -2960,8 +3281,14 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal((await response.json()).permissions.canScore, false,
       "League-organiser status does not grant Singles League scoring permission.");
     response = await fetchFromSite(`/api/matches/${singlesMatch.id}`, { headers: { cookie: thirdUserCookie } });
-    assert.equal((await response.json()).permissions.canRaiseDispute, false,
-      "An unrelated organiser is not granted dispute controls by their role.");
+    assert.equal(response.status, 200);
+    const unrelatedMemberMatchDetail = await response.json();
+    assert.equal(unrelatedMemberMatchDetail.publicSummary, true,
+      "An unrelated league member receives only the public match projection.");
+    assert.equal(unrelatedMemberMatchDetail.permissions, undefined,
+      "Private dispute controls are not disclosed in the public projection.");
+    assert.deepEqual(Object.keys(unrelatedMemberMatchDetail).sort(), ["match", "publicSummary"]);
+    assert.doesNotMatch(JSON.stringify(unrelatedMemberMatchDetail), /disputes|permissions|canRaiseDispute|audit/i);
     response = await matchPostJson(`/api/matches/${singlesMatch.id}/disputes`, secondUserCookie, { reason: "Local integration dispute test" });
     assert.equal(response.status, 201, await response.clone().text());
     const disputedMatch = await response.json();
@@ -3061,12 +3388,13 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     response = await matchPostJson(`/api/matches/${moneyMatch.id}/finalize`, thirdUserCookie, {});
     assert.equal(response.status, 200, "The appointed Money Match administrator can finalize after all confirmations.");
 
-    response = await matchPostJson("/api/matches", firstUserCookie, {
-      type: "practice", participants: [{ userId: firstUserId, side: 1 }, { userId: secondProfile.userId, side: 2 }],
+    response = await fetchFromSite("/api/me/statistics", { headers: { cookie: firstUserCookie } });
+    assert.equal(response.status, 200, await response.clone().text());
+    const competitiveStatsBeforeNormalPractice = (await response.json()).statistics.competitive;
+    const normalPracticeCreated = await createPracticeThroughInvitation({
       raceTo: 1, frames: [{ type: "singles" }], formatName: "Friendly singles practice"
     });
-    assert.equal(response.status, 201, await response.clone().text());
-    const practiceMatch = (await response.json()).match;
+    const practiceMatch = normalPracticeCreated.match;
     assert.equal(practiceMatch.type, "practice");
     const normalMatchMarkerClient = await database.connect();
     try {
@@ -3098,6 +3426,13 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.equal(Number(practiceStats.rows[0].matches_won), 4);
     assert.equal(Number(practiceStats.rows[0].dishes), 1);
     assert.equal(Number(practiceStats.rows[0].practice_win_percentage), 100);
+    response = await fetchFromSite("/api/me/statistics", { headers: { cookie: firstUserCookie } });
+    assert.equal(response.status, 200, await response.clone().text());
+    const ownerStatisticsAfterNormalPractice = (await response.json()).statistics;
+    assert.equal(ownerStatisticsAfterNormalPractice.practice.matchesPlayed, 4,
+      "The authenticated statistics endpoint includes finalized eligible Practice results in Practice only.");
+    assert.deepEqual(ownerStatisticsAfterNormalPractice.competitive, competitiveStatsBeforeNormalPractice,
+      "Finalized Practice results do not change any competitive career total.");
     const practiceCategoryStats = await database.query("SELECT is_official,matches_played FROM match_player_statistics WHERE user_id=$1 AND match_type='practice'", [firstUserId]);
     assert.deepEqual(practiceCategoryStats.rows[0], { is_official: false, matches_played: 4 });
 
@@ -3369,6 +3704,15 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
       "The completed test match never changes practice aggregates.");
     assert.deepEqual(competitiveStatsAfterTestMatch.rows, competitiveStatsBeforeTestMatch.rows,
       "The test match never changes competitive aggregates.");
+    for (const cookie of testPracticeParticipantCookies) {
+      const personalStatisticsResponse = await fetchFromSite("/api/me/statistics", { headers: { cookie } });
+      assert.equal(personalStatisticsResponse.status, 200, await personalStatisticsResponse.clone().text());
+      const personalStatistics = (await personalStatisticsResponse.json()).statistics;
+      assert.equal(personalStatistics.competitive.matchesPlayed, 0);
+      assert.equal(personalStatistics.practice.matchesPlayed, 0,
+        "A test-only Practice Match is omitted from the self-only personal statistics API.");
+      assert.doesNotMatch(JSON.stringify(personalStatistics), new RegExp(testPracticeMatch.id, "i"));
+    }
 
     const publicMatches = await fetchFromSite("/api/matches");
     assert.equal(publicMatches.status, 200);
@@ -3500,18 +3844,12 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     assert.deepEqual(historicDataCountsAfter.rows[0], historicDataCountsBefore.rows[0],
       "Reading the historic results directory does not modify native match data.");
 
-    const largeRaceCreated = await matchPostJson("/api/matches", firstUserCookie, {
-      type: "practice",
+    const largeRaceCreated = await createPracticeThroughInvitation({
       raceTo: 250,
       framePattern: [{ type: "singles" }],
-      formatName: "Large Race-to boundary verification",
-      participants: [
-        { userId: firstUserId, side: 1 },
-        { userId: secondProfile.userId, side: 2 }
-      ]
+      formatName: "Large Race-to boundary verification"
     });
-    assert.equal(largeRaceCreated.status, 201, await largeRaceCreated.clone().text());
-    const largeRaceMatch = (await largeRaceCreated.json()).match;
+    const largeRaceMatch = largeRaceCreated.match;
     assert.equal(largeRaceMatch.raceTo, 250);
     assert.equal(largeRaceMatch.framesTotal, 499);
     assert.equal(largeRaceMatch.status, "scheduled", "Large-target coverage creates but does not play the match.");
@@ -3631,6 +3969,660 @@ test("Better Auth, league management and the Match Engine use PostgreSQL", {
     );
     assert.deepEqual(scheduleAfterLargeReject.rows, existingLargeSchedule.rows,
       "Rejected oversized round-robin generation leaves the existing schedule untouched and creates no partial matches.");
+
+    const standingsPath = `/api/leagues/${approval.league.id}/seasons/${matchSeason.id}/standings`;
+    const standingsRulesPath = `${standingsPath}/team_league/rules`;
+    const standingsPublicPath = `${standingsPath}?format=team_league`;
+    response = await fetchFromSite(standingsRulesPath);
+    assert.equal(response.status, 401, "Standings configuration is not exposed to anonymous visitors.");
+    response = await fetchFromSite(standingsRulesPath, { headers: { cookie: thirdUserCookie } });
+    assert.equal(response.status, 403, "An ordinary player cannot read private standings configuration.");
+    response = await fetchFromSite(standingsPublicPath);
+    assert.equal(response.status, 404, "A points table is not public before an authorised organiser publishes explicit rules.");
+
+    const standingsRuleInput = {
+      competitionType: "team_league", winPoints: 3, drawPoints: null, lossPoints: 0,
+      drawsAllowed: false, tieBreakers: ["frame_difference", "frames_won"],
+      forfeitPolicy: "administrator_decision_required", cancelledPolicy: "exclude",
+      postponedPolicy: "exclude_until_completed"
+    };
+    response = await matchPutJson(standingsRulesPath, thirdUserCookie, standingsRuleInput);
+    assert.equal(response.status, 403, "A non-manager cannot configure official points or tie-break rules.");
+    response = await matchPutJson(standingsRulesPath, firstUserCookie, {
+      ...standingsRuleInput, winPoints: undefined
+    });
+    assert.equal(response.status, 400, "The organiser cannot publish a table with incomplete point rules.");
+    response = await matchPutJson(standingsRulesPath, firstUserCookie, standingsRuleInput);
+    assert.equal(response.status, 201, await response.clone().text());
+    const standingsVersion = (await response.json()).version;
+    const decisionIndependentStatisticsResponse = await fetchFromSite("/api/me/statistics", {
+      headers: { cookie: firstUserCookie }
+    });
+    assert.equal(decisionIndependentStatisticsResponse.status, 200);
+    const decisionIndependentStatistics = (await decisionIndependentStatisticsResponse.json()).statistics;
+
+    const anonymousDecision = await matchPostJson(`/api/matches/${matchUnderTest.id}/standings-decision`, "", {
+      outcome: "side_two_win", reason: "Checked the completed local fixture."
+    });
+    assert.equal(anonymousDecision.status, 401, "An anonymous caller cannot submit a league standings decision.");
+    const playerDecision = await matchPostJson(`/api/matches/${matchUnderTest.id}/standings-decision`, thirdUserCookie, {
+      outcome: "side_two_win", reason: "Player status alone does not grant league decision authority."
+    });
+    assert.equal(playerDecision.status, 403, "A regular participant cannot submit an administrator standings decision.");
+    const initialDecision = await matchPostJson(`/api/matches/${matchUnderTest.id}/standings-decision`, firstUserCookie, {
+      outcome: "side_two_win", reason: "The authorised review confirmed the completed side-two result."
+    });
+    assert.equal(initialDecision.status, 201, await initialDecision.clone().text());
+    const firstStandingsDecision = (await initialDecision.json()).decision;
+    assert.equal(firstStandingsDecision.revision, 1);
+
+    response = await fetchFromSite(`${standingsPath}/team_league/versions/${standingsVersion.id}/publish`, {
+      method: "POST", headers: { cookie: firstUserCookie, "content-type": "application/json" }, body: "{}"
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    response = await fetchFromSite(standingsPublicPath);
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.match(response.headers.get("cache-control") || "", /no-store/i);
+    const publishedStandings = (await response.json()).standings;
+    assert.equal(publishedStandings.available, true);
+    assert.ok(publishedStandings.standings.some((row) => row.id === homeMatchTeam.id));
+    assert.ok(publishedStandings.standings.some((row) => row.id === awayMatchTeam.id));
+    assert.equal(publishedStandings.includedMatchCount, 1,
+      "The authorised decision permits the configured administrator-reviewed Bye result exactly once.");
+    assert.doesNotMatch(JSON.stringify(publishedStandings), /matchId|decision|reason|userId|email|password/i,
+      "Public standings expose no private fixture decisions, audit history or player-account identifiers.");
+
+    const correctedDecisionResponse = await matchPostJson(`/api/matches/${matchUnderTest.id}/standings-decision`, firstUserCookie, {
+      outcome: "exclude", reason: "A second authorised review excluded this fixture from the points table.",
+      supersedesId: firstStandingsDecision.id
+    });
+    assert.equal(correctedDecisionResponse.status, 201, await correctedDecisionResponse.clone().text());
+    assert.equal((await correctedDecisionResponse.json()).decision.revision, 2);
+    response = await fetchFromSite(standingsPublicPath);
+    const revisedStandings = (await response.json()).standings;
+    assert.equal(revisedStandings.includedMatchCount, 0,
+      "The current authorised decision recalculates the table and does not double-count its superseded outcome.");
+    assert.ok(revisedStandings.standings.every((row) => row.matchesPlayed === 0));
+    const decisionAudit = await database.query(
+      `SELECT count(*)::integer AS audit_count FROM match_audit_events
+       WHERE match_id=$1 AND action_type='standings_result_decided'`, [matchUnderTest.id]
+    );
+    assert.equal(decisionAudit.rows[0].audit_count, 2, "Each decision revision is captured in append-only match audit history.");
+    await assert.rejects(
+      database.query("UPDATE league_standings_result_decisions SET reason='rewritten' WHERE match_id=$1", [matchUnderTest.id]),
+      (error) => error.code === "55000",
+      "A recorded standings decision cannot be rewritten.");
+    await assert.rejects(
+      database.query("TRUNCATE league_standings_result_decisions"),
+      (error) => error.code === "55000",
+      "Standings decision history cannot be truncated.");
+    const currentStatisticsResponse = await fetchFromSite("/api/me/statistics", {
+      headers: { cookie: firstUserCookie }
+    });
+    assert.equal(currentStatisticsResponse.status, 200);
+    const currentStatistics = (await currentStatisticsResponse.json()).statistics;
+    assert.deepEqual(currentStatistics.competitive, decisionIndependentStatistics.competitive,
+      "A standings-only decision does not rewrite or reattribute the canonical competitive match record.");
+    assert.deepEqual(currentStatistics.practice, decisionIndependentStatistics.practice,
+      "League standings decisions never enter separate Practice statistics.");
+
+    const eventRuntimeTablePrivileges = await database.query(
+      `SELECT c.relname,has_table_privilege($1,c.oid,'SELECT') AS can_select,
+              has_table_privilege($1,c.oid,'INSERT') AS can_insert,
+              has_table_privilege($1,c.oid,'UPDATE') AS can_update,
+              has_table_privilege($1,c.oid,'DELETE') AS can_delete,
+              has_table_privilege($1,c.oid,'TRUNCATE') AS can_truncate
+       FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname='public' AND c.relkind='r' AND c.relname=ANY($2::text[]) ORDER BY c.relname`,
+      [migrationApiTestRole,["tournament_events","tournament_event_assignments","tournament_event_teams","tournament_event_team_members",
+        "tournament_event_draws","tournament_event_draw_entries","tournament_event_draw_fixtures","tournament_event_audit",
+        "competition_entries","competition_entry_participants","competition_entry_events","tournament_event_draw_events"]]
+    );
+    assert.equal(eventRuntimeTablePrivileges.rowCount,12);
+    for (const row of eventRuntimeTablePrivileges.rows) {
+      assert.ok(row.can_select,`${row.relname} is readable by the configured API role.`);
+      if (["tournament_event_audit","competition_entry_events","tournament_event_draw_events"].includes(row.relname)) {
+        assert.ok(row.can_insert,`${row.relname} accepts the API's append-only audit writes.`);
+        assert.ok(!row.can_update&&!row.can_delete&&!row.can_truncate,`${row.relname} cannot be rewritten or truncated by the API role.`);
+      } else {
+        assert.ok(row.can_insert&&row.can_update,`${row.relname} has the required event API write privileges.`);
+        assert.ok(!row.can_delete&&!row.can_truncate,`${row.relname} cannot be removed or truncated by the API role.`);
+      }
+    }
+    const eventRuntimeColumnPrivileges = await database.query(
+      `SELECT has_column_privilege($1,'public.platform_roles','user_id','SELECT') AS role_user_id,
+              has_column_privilege($1,'public.platform_roles','role','SELECT') AS role_name,
+              has_column_privilege($1,'public."user"','id','SELECT') AS user_id,
+              has_column_privilege($1,'public."user"','name','SELECT') AS user_name,
+              has_column_privilege($1,'public.player_profiles','display_name','SELECT') AS profile_name,
+              has_column_privilege($1,'public.team_registrations','ended_at','SELECT') AS registration_state,
+              has_column_privilege($1,'public.matches','scheduled_at','SELECT') AS match_schedule`,[migrationApiTestRole]
+    );
+    assert.ok(Object.values(eventRuntimeColumnPrivileges.rows[0]).every(Boolean),
+      "The API role has only the existing identity/profile/roster/match columns required by event checks and projections.");
+    const eventRuntimeReader=await database.connect();
+    try {
+      await eventRuntimeReader.query(`SET ROLE "${migrationApiTestRole}"`);
+      await eventRuntimeReader.query("SELECT breakdish_event_has_permission($1,$2,'manage_event')",[crypto.randomUUID(),superAdminUserId]);
+      for(const table of ["tournament_events","tournament_event_assignments","tournament_event_team_members","tournament_event_audit","competition_entries","competition_entry_participants"]){
+        await eventRuntimeReader.query(`SELECT count(*) FROM public.${table}`);
+      }
+    } finally {
+      await eventRuntimeReader.query("RESET ROLE");
+      eventRuntimeReader.release();
+    }
+    const eventRuntimeWriter=await database.connect();
+    try {
+      await eventRuntimeWriter.query("BEGIN");
+      await eventRuntimeWriter.query(`SET LOCAL ROLE "${migrationApiTestRole}"`);
+      await eventRuntimeWriter.query("SELECT set_config('breakdish.actor_user_id',$1,true)",[superAdminUserId]);
+      const roleCreatedEvent=await eventRuntimeWriter.query(
+        "INSERT INTO tournament_events(name,created_by,competition_type) VALUES($1,$2,'singles') RETURNING id",
+        [`API role event grant probe ${crypto.randomUUID()}`,superAdminUserId]
+      );
+      await eventRuntimeWriter.query(
+        `INSERT INTO tournament_event_assignments(event_id,user_id,role,permissions,granted_by)
+         VALUES($1,$2,'organiser','{"manage_event":true}'::jsonb,$3)`,
+        [roleCreatedEvent.rows[0].id,thirdCandidate.userId,superAdminUserId]
+      );
+      const assignedPermission=await eventRuntimeWriter.query(
+        "SELECT breakdish_event_has_permission($1,$2,'manage_event') AS allowed",
+        [roleCreatedEvent.rows[0].id,thirdCandidate.userId]
+      );
+      assert.equal(assignedPermission.rows[0].allowed,true,
+        "A separate runtime role can create a guarded event, write append-only audit rows and evaluate scoped permissions.");
+      await eventRuntimeWriter.query("ROLLBACK");
+    } catch (error) {
+      await eventRuntimeWriter.query("ROLLBACK").catch(()=>{});
+      throw error;
+    } finally {
+      eventRuntimeWriter.release();
+    }
+
+    roleResponse = await postJson(`/api/platform/roles/admins/${platformAdminUserId}`, superAdminCookie, {
+      reason: "Tournament finalisation permission fixture"
+    });
+    assert.equal(roleResponse.status, 201, await roleResponse.clone().text());
+    assert.equal(await platformRoles.isPlatformAdmin(platformAdminUserId), true);
+    assert.equal(await platformRoles.isSuperAdmin(platformAdminUserId), false,
+      "The finalisation check uses an active Platform Admin who is not a Super Admin.");
+
+    response = await fetchFromSite("/api/tournaments");
+    assert.equal(response.status, 200, "Anonymous visitors can query the public event projection.");
+    response = await fetchFromSite("/api/tournaments", { headers: { cookie: fifthUserCookie } });
+    assert.equal(response.status, 200, "Ordinary players receive the same public-only event projection.");
+    response = await matchPostJson("/api/tournaments", fifthUserCookie, {
+      name: `Private draft Flyer ${crypto.randomUUID()}`,
+      eventKind: "flyer", competitionType: "singles", rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" } }
+    });
+    assert.equal(response.status, 201, await response.clone().text(),
+      "An authenticated player can create a private draft event without Super Admin intervention.");
+    const ordinaryPlayerEvent = (await response.json()).event;
+    const ordinaryPlayerEventCreator = await database.query(
+      "SELECT created_by, publication_status, registration_status FROM tournament_events WHERE id=$1",
+      [ordinaryPlayerEvent.id]
+    );
+    assert.deepEqual(ordinaryPlayerEventCreator.rows[0], {
+      created_by: fifthUserId, publication_status: "unpublished", registration_status: "closed"
+    }, "The database binds creator identity to the authenticated session and keeps the draft private and inactive.");
+
+    response = await matchPostJson("/api/tournaments", superAdminCookie, {
+      name: `Local Flyer ${crypto.randomUUID()}`, venue: "Test room",
+      eventKind: "flyer", competitionType: "singles",
+      role: "platform_admin", organizerId: firstUserId, createdBy: firstUserId
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    const tournamentEvent = (await response.json()).event;
+    const trustedEventCreator = await database.query("SELECT created_by FROM tournament_events WHERE id=$1", [tournamentEvent.id]);
+    assert.equal(trustedEventCreator.rows[0].created_by, superAdminUserId,
+      "Client-supplied creator/organizer/role fields cannot change the server-derived event owner.");
+    response = await fetchFromSite("/api/tournaments");
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.json()).events.some((event) => event.id === tournamentEvent.id),
+      "A draft event is not exposed in the public projection.");
+    response = await fetchFromSite("/api/tournaments", { headers: { cookie: superAdminCookie } });
+    assert.equal(response.status, 200);
+    assert.ok((await response.json()).events.some((event) => event.id === tournamentEvent.id),
+      "Super Admin retains the private administration listing.");
+    response = await fetchFromSite("/api/tournaments", { headers: { cookie: platformAdminCookie } });
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.json()).events.some((event) => event.id === tournamentEvent.id),
+      "Unscoped Platform Admin receives no draft event details.");
+    const recoveryEventCreator = recoveryUserId === recoveryCandidate.userId
+      ? recoveryCandidate
+      : concurrentCandidate;
+    assert.notEqual(recoveryEventCreator.userId, superAdminUserId,
+      "The second event must have a different verified Super Admin creator.");
+    assert.notEqual(recoveryEventCreator.userId, platformAdminUserId,
+      "The recovered Super Admin must be distinct from the Platform Admin-only account.");
+    const flyerParticipantIds = [recoveryEventCreator.userId, thirdCandidate.userId, thirdProfile.userId, fourthProfile.userId];
+    assert.ok(!flyerParticipantIds.includes(platformAdminUserId),
+      "The Platform Admin-only account must not gain participant-based finalisation permission in this scenario.");
+    response = await matchPostJson("/api/matches", superAdminCookie, {
+      type: "tournament_flyer", tournamentEventId: tournamentEvent.id,
+      raceTo: 1, frames: [{ type: "doubles" }],
+      participants: [
+        { userId: recoveryEventCreator.userId, side: 1 }, { userId: thirdCandidate.userId, side: 1 },
+        { userId: thirdProfile.userId, side: 2 }, { userId: fourthProfile.userId, side: 2 }
+      ]
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    const flyerMatch = (await response.json()).match;
+    assert.equal(flyerMatch.type, "tournament_flyer");
+    const platformAdminMatchScope = await database.query(`
+      SELECT EXISTS (SELECT 1 FROM match_participants WHERE match_id=$1 AND user_id=$2) AS is_participant,
+             EXISTS (SELECT 1 FROM tournament_event_assignments
+                     WHERE event_id=$3 AND user_id=$2 AND revoked_at IS NULL) AS has_event_scope
+    `, [flyerMatch.id, platformAdminUserId, tournamentEvent.id]);
+    assert.deepEqual(platformAdminMatchScope.rows[0], { is_participant: false, has_event_scope: false },
+      "The active Platform Admin has neither participant nor event-scoped match authority.");
+    const eventBCreation = await matchPostJson("/api/tournaments", recoveryEventCreator.cookie, {
+      name: `Unrelated synthetic event ${crypto.randomUUID()}`,
+      eventKind: "tournament",
+      competitionType: "singles",
+      rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" } }
+    });
+    assert.equal(eventBCreation.status, 201, await eventBCreation.clone().text());
+    const eventB = (await eventBCreation.json()).event;
+    response = await matchPostJson("/api/matches", superAdminCookie, {
+      type: "tournament_flyer", tournamentEventId: eventB.id,
+      raceTo: 1, frames: [{ type: "singles" }],
+      participants: [{ userId: firstUserId, side: 1 }, { userId: secondProfile.userId, side: 2 }]
+    });
+    assert.equal(response.status, 403, "Event A's creator cannot create a match for Event B.");
+    response = await matchPostJson(`/api/matches/${flyerMatch.id}/start`, recoveryEventCreator.cookie, {});
+    assert.equal(response.status, 200);
+    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`);
+    assert.equal(response.status, 404, "Unpublished event matches are concealed from anonymous match-detail requests.");
+    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`, { headers: { cookie: fifthUserCookie } });
+    assert.equal(response.status, 404, "An unrelated signed-in user cannot read a private draft-event match.");
+    response = await fetchFromSite(`/api/matches?type=tournament_flyer&tournamentEventId=${tournamentEvent.id}`);
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.json()).matches.some((match) => match.id === flyerMatch.id),
+      "Unpublished event matches are omitted from anonymous match listings.");
+    response = await fetchFromSite(`/api/matches?type=tournament_flyer&tournamentEventId=${tournamentEvent.id}`, { headers: { cookie: fifthUserCookie } });
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.json()).matches.some((match) => match.id === flyerMatch.id),
+      "Unrelated signed-in users cannot discover private draft-event matches in listings.");
+    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`, { headers: { cookie: recoveryEventCreator.cookie } });
+    assert.equal(response.status, 200, "A recorded match participant can access their private draft-event match.");
+    assert.equal((await response.json()).permissions.canViewDetails, true);
+    response = await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/players`, recoveryEventCreator.cookie, { side: 1, bye: true, players: [recoveryEventCreator.userId] });
+    assert.equal(response.status, 400, "The API rejects a partial Doubles Bye before it writes a selection.");
+    await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/players`, recoveryEventCreator.cookie, { side: 1, bye: true, players: [] }).then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
+    await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/players`, thirdUserCookie, { side: 2, players: [thirdProfile.userId, fourthProfile.userId] }).then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
+    response = await matchPutJson(`/api/matches/${flyerMatch.id}/frames/1/result`, recoveryEventCreator.cookie, { outcome: "bye" });
+    assert.equal(response.status, 200, await response.clone().text());
+    const fullDoublesBye = (await response.json()).frames[0];
+    assert.equal(fullDoublesBye.outcome, "bye");
+    assert.equal(fullDoublesBye.winnerSide, 2, "A full Doubles Bye awards the frame to the valid opposing pair.");
+    await matchPostJson(`/api/matches/${flyerMatch.id}/confirm`, recoveryEventCreator.cookie, { side: 1 })
+      .then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
+    await matchPostJson(`/api/matches/${flyerMatch.id}/confirm`, thirdUserCookie, { side: 2 })
+      .then(async (item) => assert.equal(item.status, 200, await item.clone().text()));
+    response = await matchPostJson("/api/tournaments", otherLeaguePlayerCookie, { name: `Unauthorized Flyer ${crypto.randomUUID()}` });
+    assert.equal(response.status, 403, "A player with unrelated league membership cannot create an event.");
+    response = await matchPostJson("/api/tournaments", platformAdminCookie, { name: `Unrelated Flyer ${crypto.randomUUID()}` });
+    assert.equal(response.status, 403, "A Platform Admin without an event-scoped assignment cannot create a nationwide event.");
+    assert.doesNotMatch(await response.text(), new RegExp(tournamentEvent.id));
+    response = await fetchFromSite("/api/tournaments", { headers: { cookie: platformAdminCookie } });
+    assert.equal(response.status, 200, "A Platform Admin without event scope receives only the public event projection.");
+    assert.doesNotMatch(await response.text(), new RegExp(tournamentEvent.id));
+    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`, { headers: { cookie: superAdminCookie } });
+    const eventCreatorPermissions = (await response.json()).permissions;
+    assert.equal(eventCreatorPermissions.canFinalize, true,
+      "The tournament event creator can finalize a match even when not a recorded player.");
+    assert.equal(eventCreatorPermissions.canOperate, false,
+      "Event creator/finalization authority does not grant live scoring rights.");
+    assert.equal(eventCreatorPermissions.canScore, false);
+    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`, { headers: { cookie: platformAdminCookie } });
+    assert.equal(response.status, 404,
+      "A Platform Admin without participant or event scope cannot view this private tournament match.");
+    response = await matchPostJson(`/api/matches/${flyerMatch.id}/finalize`, platformAdminCookie, {});
+    assert.equal(response.status, 403,
+      "Platform Admin status alone does not grant tournament match finalization permission.");
+    const matchAfterPlatformAdminAttempt = await database.query("SELECT status FROM matches WHERE id=$1", [flyerMatch.id]);
+    assert.equal(matchAfterPlatformAdminAttempt.rows[0].status, "awaiting_confirmation",
+      "A denied Platform Admin finalization attempt leaves the match unchanged.");
+    response = await matchPostJson(`/api/matches/${flyerMatch.id}/finalize`, superAdminCookie, {});
+    assert.equal(response.status, 200, "The exact tournament organiser may finalize after both sides confirm.");
+    response = await matchPutJson(`/api/tournaments/${tournamentEvent.id}/lifecycle`, superAdminCookie, {
+      status: "completed"
+    });
+    assert.equal(response.status, 409,
+      "A draft event cannot skip its confirmed-draw in-progress state and move directly to completed.");
+    const eventAfterRejectedCompletion = await database.query(
+      "SELECT status, publication_status FROM tournament_events WHERE id=$1", [tournamentEvent.id]
+    );
+    assert.deepEqual(eventAfterRejectedCompletion.rows[0], { status: "draft", publication_status: "unpublished" },
+      "The rejected lifecycle transition preserves both lifecycle and publication state.");
+    response = await matchPutJson(`/api/tournaments/${tournamentEvent.id}/lifecycle`, superAdminCookie, {
+      status: "cancelled", reason: "Synthetic lifecycle visibility scenario."
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    const cancelledEvent = (await response.json()).event;
+    assert.equal(cancelledEvent.lifecycleStatus, "cancelled");
+    assert.equal(cancelledEvent.publicationStatus, "unpublished",
+      "An authorized lifecycle change does not implicitly publish an event.");
+    response = await fetchFromSite("/api/tournaments");
+    assert.equal(response.status, 200);
+    const publicEvents = (await response.json()).events;
+    const publicEvent = publicEvents.find((event) => event.id === tournamentEvent.id);
+    assert.equal(publicEvent, undefined,
+      "A cancelled lifecycle state does not publish an event when no independent publication state exists.");
+    response = await fetchFromSite(`/api/matches/${flyerMatch.id}`);
+    assert.equal(response.status, 404,
+      "A cancelled event's match remains private until an explicit public publication action exists.");
+    response = await fetchFromSite(`/api/matches?type=tournament_flyer&tournamentEventId=${tournamentEvent.id}`);
+    assert.equal(response.status, 200);
+    const publishedEventMatches = (await response.json()).matches;
+    assert.ok(!publishedEventMatches.some((match) => match.id === flyerMatch.id),
+      "Matches are not discoverable from lifecycle status alone.");
+    assert.ok(publishedEventMatches.every((match) => match.tournamentEventStatus === undefined),
+      "Match listing projection omits internal event visibility metadata.");
+
+
+    const eventTestIp=`203.0.113.${Math.floor(Math.random()*200)+20}`;
+    const eventRequest=(path,{method="GET",cookie=null,body}={})=>{
+      const headers={origin:"http://localhost:5500","x-forwarded-for":eventTestIp};
+      if(cookie) headers.cookie=cookie;
+      if(body!==undefined) headers["content-type"]="application/json";
+      return fetch(`${endpoint}${path}`,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
+    };
+    const createPersistedEvent=async(cookie,competitionType,name,capacity=null)=>{
+      const created=await eventRequest("/api/tournaments",{method:"POST",cookie,body:{
+        name,eventKind:"tournament",competitionType,capacity,rulesSnapshot:{raceTo:3,ruleset:{id:"international-eightball",version:"epa-v2d-2026-01"}}
+      }});
+      assert.equal(created.status,201,await created.clone().text());
+      return (await created.json()).event;
+    };
+    const publishedSingles=await createPersistedEvent(superAdminCookie,"singles",`Persisted Singles ${crypto.randomUUID()}`,2);
+    const isolatedEvent=await createPersistedEvent(superAdminCookie,"singles",`Isolated Event ${crypto.randomUUID()}`);
+    const ownerManagedEvent=await createPersistedEvent(firstUserCookie,"singles",`Owner-managed event ${crypto.randomUUID()}`);
+    let eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}`);
+    assert.equal(eventResponse.status,404,"Unpublished events are not disclosed through public detail routes.");
+    eventResponse=await eventRequest("/api/tournaments");
+    assert.ok(!(await eventResponse.json()).events.some((event)=>event.id===publishedSingles.id),
+      "Event creation and registration state do not imply public publication.");
+    assert.equal(publishedSingles.publicationStatus,"unpublished");
+    assert.equal(publishedSingles.registrationStatus,"closed");
+
+    const eventPermissions={view_private:true,manage_event:true,manage_entries:true,manage_draw:true,manage_tables:true,manage_publication:true,manage_disputes:true};
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/administrator-candidates?q=${encodeURIComponent("Third")}`,{cookie:firstUserCookie});
+    assert.equal(eventResponse.status,200,"An event owner can search the bounded event administrator candidate list.");
+    assert.ok((await eventResponse.json()).candidates.some(candidate=>candidate.id===thirdCandidate.userId),
+      "The candidate endpoint returns the matched registered account without its email address.");
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/assignments`,{
+      method:"POST",cookie:firstUserCookie,body:{userId:thirdCandidate.userId,role:"organiser",permissions:eventPermissions}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text(),"An immutable event creator may appoint an administrator in their own event.");
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/administrators`,{cookie:firstUserCookie});
+    assert.equal(eventResponse.status,200);
+    let ownerAdminRecords=await eventResponse.json();
+    assert.equal(ownerAdminRecords.administrators[0].role,"organiser");
+    assert.equal(ownerAdminRecords.history[0].action,"access_granted");
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/assignments`,{
+      method:"POST",cookie:firstUserCookie,body:{userId:firstUser.userId,role:"organiser",permissions:eventPermissions}
+    });
+    assert.equal(eventResponse.status,403,"An owner cannot appoint themselves into an event-admin assignment.");
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/assignments`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{userId:secondProfile.userId,role:"organiser",permissions:eventPermissions}
+    });
+    assert.equal(eventResponse.status,403,"An appointed event administrator cannot appoint another administrator.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/assignments`,{
+      method:"POST",cookie:firstUserCookie,body:{userId:secondProfile.userId,role:"organiser",permissions:eventPermissions}
+    });
+    assert.equal(eventResponse.status,403,"An owner cannot manage administrator appointments for another owner's event.");
+    const ownerAdminId=ownerAdminRecords.administrators[0].assignmentId;
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/assignments/${ownerAdminId}`,{
+      method:"DELETE",cookie:firstUserCookie,body:{reason:"Appointment completed for integration acceptance."}
+    });
+    assert.equal(eventResponse.status,200,"An event owner may revoke their event administrator.");
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}/administrators`,{cookie:firstUserCookie});
+    ownerAdminRecords=await eventResponse.json();
+    assert.equal(ownerAdminRecords.administrators.length,0);
+    assert.deepEqual(ownerAdminRecords.history.map(record=>record.action),["access_revoked","access_granted"]);
+    assert.equal(ownerAdminRecords.history[0].reason,"Appointment completed for integration acceptance.");
+    eventResponse=await eventRequest(`/api/tournaments/${ownerManagedEvent.id}`,{
+      method:"PATCH",cookie:thirdCandidate.cookie,body:{name:"Revoked administrator cannot edit"}
+    });
+    assert.equal(eventResponse.status,403,"Revocation blocks the next event operation without stale client permissions.");
+
+    eventResponse=await eventRequest(`/api/tournaments/${isolatedEvent.id}/assignments`,{
+      method:"POST",cookie:superAdminCookie,body:{userId:thirdCandidate.userId,role:"official",permissions:eventPermissions}
+    });
+    assert.equal(eventResponse.status,201,"A Super Admin retains cross-platform appointment authority.");
+    const superAdminAssignment=(await eventResponse.json()).assignment;
+    eventResponse=await eventRequest(`/api/tournaments/${isolatedEvent.id}/assignments/${superAdminAssignment.id}`,{
+      method:"DELETE",cookie:superAdminCookie,body:{reason:"Super Admin review completed."}
+    });
+    assert.equal(eventResponse.status,200,"A Super Admin can revoke an event-scoped appointment.");
+    eventResponse=await eventRequest(`/api/tournaments/${isolatedEvent.id}/administrators`,{cookie:superAdminCookie});
+    const superAdminAssignmentHistory=await eventResponse.json();
+    assert.deepEqual(superAdminAssignmentHistory.history.map(record=>record.action),["access_revoked","access_granted"]);
+    assert.equal(superAdminAssignmentHistory.history[0].actorDisplayName,superAdminAssignmentHistory.history[1].actorDisplayName);
+
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/assignments`,{
+      method:"POST",cookie:superAdminCookie,body:{userId:thirdCandidate.userId,role:"organiser",permissions:eventPermissions}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}`,{cookie:thirdCandidate.cookie});
+    assert.equal(eventResponse.status,200,"An assigned event organiser can read its private event.");
+    eventResponse=await eventRequest(`/api/tournaments/${isolatedEvent.id}`,{method:"PATCH",cookie:thirdCandidate.cookie,body:{name:"Cross-event attempt"}});
+    assert.equal(eventResponse.status,403,"An organiser assignment for Event A does not grant Event B access.");
+
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/registration`,{
+      method:"PUT",cookie:thirdCandidate.cookie,body:{status:"open",confirmed:true,reason:"Initial event registration opening."}
+    });
+    assert.equal(eventResponse.status,200,"Registration state is independently controlled while publication stays closed.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{
+      method:"POST",cookie:firstUserCookie,body:{type:"singles"}
+    });
+    assert.equal(eventResponse.status,409,"An unpublished event cannot accept registrations even if registration is open.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/publication`,{
+      method:"PUT",cookie:thirdCandidate.cookie,body:{status:"published"}
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    eventResponse=await eventRequest("/api/tournaments");
+    assert.equal(eventResponse.status,200,"Anonymous visitors can query the public event projection after migration 015 is applied.");
+    const publicEventListing=(await eventResponse.json()).events;
+    const publicEventRecord=publicEventListing.find((event)=>event.id===publishedSingles.id);
+    assert.equal(publicEventRecord?.publicationStatus,"published");
+    assert.equal(publicEventRecord?.name,publishedSingles.name);
+    assert.doesNotMatch(JSON.stringify(publicEventRecord),/created_by|canManageEvent|userId|email|phone|submittedBy/i,
+      "The public projection contains event information without internal administration or participant details.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{
+      method:"POST",cookie:firstUserCookie,body:{type:"doubles",partnerUserId:secondProfile.userId}
+    });
+    assert.equal(eventResponse.status,409,"Entrant type must match the persisted event format.");
+
+    const firstSingles=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{method:"POST",cookie:firstUserCookie,body:{type:"singles"}});
+    assert.equal(firstSingles.status,201,await firstSingles.clone().text());
+    const firstSinglesEntry=(await firstSingles.json()).entry;
+    const persistedSinglesRegistration=await database.query(
+      `SELECT ce.created_by,ce.status,ce.event_entry_type,
+              ep.user_id,ep.added_by,ep.confirmation_status,ep.confirmed_by,ep.confirmed_at,
+              (SELECT count(*)::integer FROM competition_entry_events history
+               WHERE history.entry_id=ce.id AND history.new_status=ce.status AND history.actor_user_id=ce.created_by) AS status_history_count,
+              (SELECT count(*)::integer FROM tournament_event_audit audit
+               WHERE audit.event_id=ce.tournament_event_id AND audit.entity_id=ce.id
+                 AND audit.entity_type='entry' AND audit.action='participant_added'
+                 AND audit.actor_user_id=ce.created_by) AS participant_audit_count
+       FROM competition_entries ce
+       JOIN competition_entry_participants ep ON ep.entry_id=ce.id AND ep.tournament_event_id=ce.tournament_event_id
+       WHERE ce.id=$1 AND ce.tournament_event_id=$2`,
+      [firstSinglesEntry.id,publishedSingles.id]
+    );
+    assert.equal(persistedSinglesRegistration.rowCount,1,
+      "The authenticated Singles entry and its participant row are persisted together.");
+    const persistedSinglesRow=persistedSinglesRegistration.rows[0];
+    assert.deepEqual({
+      created_by:persistedSinglesRow.created_by,status:persistedSinglesRow.status,event_entry_type:persistedSinglesRow.event_entry_type,
+      user_id:persistedSinglesRow.user_id,added_by:persistedSinglesRow.added_by,
+      confirmation_status:persistedSinglesRow.confirmation_status,confirmed_by:persistedSinglesRow.confirmed_by,
+      status_history_count:persistedSinglesRow.status_history_count,participant_audit_count:persistedSinglesRow.participant_audit_count
+    },{
+      created_by:firstUserId,status:"pending",event_entry_type:"singles",
+      user_id:firstUserId,added_by:firstUserId,confirmation_status:"confirmed",confirmed_by:firstUserId,
+      status_history_count:1,participant_audit_count:1
+    },"The authenticated Singles registration persists its entry, self-confirmed participation and both append-only audit records.");
+    assert.ok(persistedSinglesRow.confirmed_at instanceof Date && Number.isFinite(persistedSinglesRow.confirmed_at.valueOf()),
+      "A self-confirmed registration records its confirmation timestamp.");
+    const duplicateSingles=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{method:"POST",cookie:firstUserCookie,body:{type:"singles"}});
+    assert.equal(duplicateSingles.status,409,"A participant cannot create duplicate entries in one event.");
+    const secondSingles=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{method:"POST",cookie:secondUserCookie,body:{type:"singles"}});
+    assert.equal(secondSingles.status,201,await secondSingles.clone().text());
+    const secondSinglesEntry=(await secondSingles.json()).entry;
+    const waitlistedSingles=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{method:"POST",cookie:recoveryCandidate.cookie,body:{type:"singles"}});
+    assert.equal(waitlistedSingles.status,201,await waitlistedSingles.clone().text());
+    assert.equal((await waitlistedSingles.json()).entry.status,"waitlisted","Capacity overflow enters the waitlist rather than being silently approved.");
+
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{cookie:platformAdminCookie});
+    assert.equal(eventResponse.status,403,"An unrelated account cannot enumerate private entries.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{cookie:firstUserCookie});
+    assert.equal(eventResponse.status,200);
+    assert.deepEqual((await eventResponse.json()).entries.map((entry)=>entry.id),[firstSinglesEntry.id],
+      "A participant can view their own entry without seeing another player's private registration.");
+    for(const entryId of [firstSinglesEntry.id,secondSinglesEntry.id]){
+      eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries/${entryId}/review`,{
+        method:"POST",cookie:thirdCandidate.cookie,body:{decision:"approved",reason:"Confirmed event entry review."}
+      });
+      assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    }
+    const waitlistedEntry=(await eventRequest(`/api/tournaments/${publishedSingles.id}/entries`,{cookie:thirdCandidate.cookie}).then((r)=>r.json()))
+      .entries.find((entry)=>entry.status==="waitlisted");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/entries/${waitlistedEntry.id}/review`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{decision:"approved",reason:"Attempt to exceed event capacity."}
+    });
+    assert.equal(eventResponse.status,409,"Review cannot exceed event capacity by approving a waitlisted entry.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/registration`,{
+      method:"PUT",cookie:thirdCandidate.cookie,body:{status:"closed",confirmed:true}
+    });
+    assert.equal(eventResponse.status,200);
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{selectionMode:"random",competitionFormat:"single_elimination",
+        firstScheduledAt:new Date(Date.now()+86_400_000).toISOString(),intervalDays:1}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text());
+    const firstDraw=(await eventResponse.json()).draw;
+    assert.equal(firstDraw.fixtures.length,1);
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{selectionMode:"random",competitionFormat:"single_elimination",
+        firstScheduledAt:new Date(Date.now()+86_400_000).toISOString(),intervalDays:1,plateEnabled:true,plateQualifyingRound:1}
+    });
+    assert.equal(eventResponse.status,409,"Plate stays unavailable until persisted qualification and progression are implemented.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws/${firstDraw.id}/confirm`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{confirmed:true}
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{selectionMode:"manual",competitionFormat:"round_robin",
+        entrantOrder:[firstSinglesEntry.id,secondSinglesEntry.id],firstScheduledAt:new Date(Date.now()+86_400_000).toISOString(),
+        supersedesDrawId:firstDraw.id,reason:"Correct reviewed event draw order."}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text());
+    const replacementDraw=(await eventResponse.json()).draw;
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws`,{});
+    let publicDraws=(await eventResponse.json()).draws;
+    assert.equal(publicDraws.length,1,"A draft replacement does not hide the last confirmed public draw.");
+    assert.equal(publicDraws[0].id,firstDraw.id);
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws/${replacementDraw.id}/confirm`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{confirmed:true}
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/draws`,{});
+    publicDraws=(await eventResponse.json()).draws;
+    assert.equal(publicDraws.length,1,"The public route hides a confirmed draw superseded by its accepted replacement.");
+    assert.equal(publicDraws[0].id,replacementDraw.id);
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/registration`,{
+      method:"PUT",cookie:thirdCandidate.cookie,body:{status:"open",confirmed:true,reason:"Attempted reopening after draw creation."}
+    });
+    assert.equal(eventResponse.status,409,"Registration cannot reopen silently after a draw version exists.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/audit`,{cookie:thirdCandidate.cookie});
+    assert.equal(eventResponse.status,200);
+    const eventAuditActions=(await eventResponse.json()).audit.map((item)=>item.action);
+    for(const action of ["event_created","access_granted","registration_opened","event_published","entry_reviewed","draw_created","draw_confirmed"]){
+      assert.ok(eventAuditActions.includes(action),`Append-only event audit includes ${action}.`);
+    }
+
+    const doublesEvent=await createPersistedEvent(superAdminCookie,"doubles",`Persisted Doubles ${crypto.randomUUID()}`);
+    await eventRequest(`/api/tournaments/${doublesEvent.id}/publication`,{method:"PUT",cookie:superAdminCookie,body:{status:"published"}}).then(async(r)=>assert.equal(r.status,200,await r.clone().text()));
+    await eventRequest(`/api/tournaments/${doublesEvent.id}/registration`,{method:"PUT",cookie:superAdminCookie,
+      body:{status:"open",confirmed:true,reason:"Initial doubles registration opening."}}).then(async(r)=>assert.equal(r.status,200,await r.clone().text()));
+    const doublesEntryResponse=await eventRequest(`/api/tournaments/${doublesEvent.id}/entries`,{
+      method:"POST",cookie:firstUserCookie,body:{type:"doubles",partnerUserId:secondProfile.userId,pairName:"Local Test Pair"}
+    });
+    assert.equal(doublesEntryResponse.status,201,await doublesEntryResponse.clone().text());
+    const doublesEntry=(await doublesEntryResponse.json()).entry;
+    eventResponse=await eventRequest(`/api/tournaments/${doublesEvent.id}/entries/${doublesEntry.id}/confirm`,{
+      method:"POST",cookie:secondUserCookie
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${doublesEvent.id}/entries/${doublesEntry.id}/review`,{
+      method:"POST",cookie:superAdminCookie,body:{decision:"approved",reason:"Confirmed doubles pair review."}
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+
+    const teamEvent=await createPersistedEvent(superAdminCookie,"teams",`Persisted Teams ${crypto.randomUUID()}`);
+    await eventRequest(`/api/tournaments/${teamEvent.id}/publication`,{method:"PUT",cookie:superAdminCookie,body:{status:"published"}}).then(async(r)=>assert.equal(r.status,200,await r.clone().text()));
+    await eventRequest(`/api/tournaments/${teamEvent.id}/registration`,{method:"PUT",cookie:superAdminCookie,
+      body:{status:"open",confirmed:true,reason:"Initial team registration opening."}}).then(async(r)=>assert.equal(r.status,200,await r.clone().text()));
+    const eventTeamResponse=await eventRequest(`/api/tournaments/${teamEvent.id}/teams`,{method:"POST",cookie:firstUserCookie,body:{name:"Test Event Team"}});
+    assert.equal(eventTeamResponse.status,201,await eventTeamResponse.clone().text());
+    const eventTeam=(await eventTeamResponse.json()).team;
+    eventResponse=await eventRequest(`/api/tournaments/${teamEvent.id}/teams/${eventTeam.id}/invitations`,{
+      method:"POST",cookie:platformAdminCookie,body:{userId:secondProfile.userId}
+    });
+    assert.equal(eventResponse.status,403,"Only the event-team captain or scoped entry manager can invite a roster member.");
+    eventResponse=await eventRequest(`/api/tournaments/${teamEvent.id}/teams/${eventTeam.id}/invitations`,{
+      method:"POST",cookie:firstUserCookie,body:{userId:secondProfile.userId}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${teamEvent.id}/teams/${eventTeam.id}/confirm`,{method:"POST",cookie:secondUserCookie});
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${teamEvent.id}/entries`,{
+      method:"POST",cookie:firstUserCookie,body:{type:"teams",eventTeamId:eventTeam.id}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text());
+    const teamEntry=(await eventResponse.json()).entry;
+    eventResponse=await eventRequest(`/api/tournaments/${teamEvent.id}/entries/${teamEntry.id}/review`,{
+      method:"POST",cookie:superAdminCookie,body:{decision:"approved",reason:"Confirmed event team roster review."}
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+
+    const venueSuggestionResponse=await eventRequest("/api/venues/suggestions",{
+      method:"POST",cookie:firstUserCookie,body:{name:`Synthetic Verified Venue ${crypto.randomUUID()}`,
+        addressLines:["1 Test Street"],town:"Leeds",postcode:"LS1 1AA",sourceDetails:{sourceType:"manual",notes:"Synthetic integration fixture."}}
+    });
+    assert.equal(venueSuggestionResponse.status,201,await venueSuggestionResponse.clone().text());
+    const venueSuggestion=(await venueSuggestionResponse.json()).venue;
+    eventResponse=await eventRequest("/api/venues");
+    assert.ok(!(await eventResponse.json()).venues.some((venue)=>venue.id===venueSuggestion.id),"Pending venue suggestions are not publicly listed.");
+    eventResponse=await eventRequest(`/api/platform/venues/${venueSuggestion.id}/verification`,{
+      method:"PUT",cookie:platformAdminCookie,body:{status:"verified",reason:"Verified synthetic integration venue."}
+    });
+    assert.equal(eventResponse.status,403,"Platform Admin is not automatically granted Super Admin venue approval.");
+    eventResponse=await eventRequest(`/api/platform/venues/${venueSuggestion.id}/verification`,{
+      method:"PUT",cookie:superAdminCookie,body:{status:"verified",reason:"Verified synthetic integration venue."}
+    });
+    assert.equal(eventResponse.status,200,await eventResponse.clone().text());
+    const verifiedVenue=(await eventResponse.json()).venue;
+    assert.equal(verifiedVenue.verificationStatus,"verified");
+    assert.doesNotMatch(JSON.stringify(verifiedVenue),/sourceDetails|submittedBy|private/i);
+    eventResponse=await eventRequest(`/api/platform/venues/${verifiedVenue.id}/tables`,{
+      method:"POST",cookie:superAdminCookie,body:{tableNumber:7,tableType:"UK 8-ball",reason:"Synthetic table inventory setup."}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text());
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/venues`,{
+      method:"POST",cookie:thirdCandidate.cookie,body:{venueId:verifiedVenue.id}
+    });
+    assert.equal(eventResponse.status,201,await eventResponse.clone().text(),
+      "The event-scoped table manager can link only an administrator-verified venue.");
+    eventResponse=await eventRequest(`/api/tournaments/${publishedSingles.id}/venues`);
+    const linkedVenues=(await eventResponse.json()).venues;
+    assert.equal(linkedVenues.length,1);
+    assert.equal(linkedVenues[0].id,verifiedVenue.id);
+    assert.doesNotMatch(JSON.stringify(linkedVenues),/sourceDetails|submittedBy|userId|email/i);
 
     response = await fetchFromSite("/api/auth/sign-out", {
       method: "POST", headers: { cookie: thirdUserCookie, "content-type": "application/json" }, body: "{}"

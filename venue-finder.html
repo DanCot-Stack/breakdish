@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="breakdish-local-preview" content="true">
+  <meta name="description" content="Search and review BREAK DISH pool venue listings.">
+  <title>Venue Finder | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="competition-tools.css">
+  <script type="module" src="feature-nav.mjs"></script>
+  <script type="module" src="venue-finder.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="BREAK DISH home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a>
+    <div class="header-controls"><div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html" aria-current="page">Venue Finder</a><a href="join-league.html#league-directory">Leagues</a><a href="standings.html">League Tables</a><a href="live-matches.html">Live Matches</a><a href="historic-results.html">Results</a><a href="account.html" data-nav-mobile-account hidden>My Account</a></nav>
+  </header>
+  <main id="main" class="feature-main">
+    <section class="feature-hero">
+      <div><div class="feature-eyebrow">BREAK DISH / FIND A PLACE TO PLAY</div><h1>FIND YOUR<br><em>TABLE.</em></h1><p>Search venue names, towns and postcodes. Public listings must be verified before they can be used for directions or match scheduling.</p></div>
+      <div><span class="status-pill">Directory prototype</span><p class="feature-help">An updated UK venue workbook has been supplied for private import review. Its candidate rows are not loaded into this page; the listings below remain synthetic examples, not real recommendations.</p></div>
+    </section>
+    <p class="venue-warning" role="note">Please call ahead to confirm the venue is open, still has a pool table and has a table available before travelling.</p>
+    <aside class="local-only-notice" role="note"><strong>SYNTHETIC DATA — NO REAL VENUES VERIFIED</strong>These example records use no real coordinates or contact information. They are for interface review only and must not be used to plan a journey.</aside>
+
+    <section class="studio-card" aria-labelledby="find-venue-heading">
+      <h2 id="find-venue-heading">SEARCH THE DIRECTORY</h2>
+      <div class="venue-toolbar">
+        <label class="feature-field"><span>Venue, town or postcode</span><input id="venue-search" type="search" autocomplete="off" placeholder="Search synthetic examples"></label>
+        <label class="feature-field"><span>Venue type</span><select id="venue-type"><option value="all">All types</option></select></label>
+        <label class="feature-field"><span>Table type</span><select id="venue-table-type"><option value="all">All table types</option></select></label>
+        <label class="feature-field"><span>Facility</span><select id="venue-facility"><option value="all">All facilities</option></select></label>
+        <div class="view-switch" role="group" aria-label="Venue results view"><button type="button" data-view="list" aria-pressed="true">List</button><button type="button" data-view="map" aria-pressed="false">Map</button></div>
+      </div>
+      <p id="venue-results-status" class="feature-status" role="status" aria-live="polite"></p>
+      <div id="venue-list" class="venue-list"></div>
+      <div id="venue-map" class="venue-map-placeholder" hidden><div><strong>No verified map points are available in this prototype.</strong><p>Synthetic entries have no coordinates. Map markers and navigation will appear only for real listings with verified locations and privacy review.</p></div></div>
+    </section>
+
+    <section class="studio-card" aria-labelledby="suggest-venue-heading">
+      <div class="section-heading"><div><div class="section-kicker">HELP COMPLETE THE DIRECTORY</div><h2 id="suggest-venue-heading">SUGGEST A<br><span>MISSING VENUE.</span></h2></div><p>Suggestions need a private administrator review queue before any listing can be published.</p></div>
+      <p class="feature-help">This preview validates an example locally and sends nothing. Do not enter personal contact details. A secure signed-in submission workflow is not yet connected.</p>
+      <form id="venue-suggestion-form" class="feature-fields" novalidate>
+        <label class="feature-field"><span>Venue name</span><input name="name" maxlength="160" required></label>
+        <label class="feature-field"><span>Town</span><input name="town" maxlength="100" required></label>
+        <label class="feature-field"><span>Full address</span><input name="address" maxlength="240" required></label>
+        <label class="feature-field"><span>Postcode</span><input name="postcode" maxlength="12" required autocomplete="postal-code"></label>
+        <label class="feature-field"><span>Contact number <small>if known</small></span><input name="phone" type="tel" maxlength="40" autocomplete="off"></label>
+        <label class="feature-field"><span>Website <small>if known</small></span><input name="website" type="url" maxlength="240" autocomplete="url"></label>
+        <label class="feature-field"><span>Pool table type <small>if known</small></span><select name="tableType"><option value="unknown">Not known</option><option value="english">English pool</option><option value="american">American pool</option><option value="snooker">Snooker table</option><option value="other">Other / mixed</option></select></label>
+        <label class="feature-field"><span>Number of tables <small>if known</small></span><input name="tableCount" type="number" min="1" max="100" placeholder="Not known"></label>
+        <label class="feature-field feature-full"><span>Supporting information <small>optional; do not include personal data</small></span><textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+        <label class="feature-check feature-full"><input name="privacyConfirm" type="checkbox" required><span>I understand this is a local preview only and will not be sent for review.</span></label>
+        <div class="feature-actions feature-full"><button type="submit" class="button button-gold">Validate preview</button><button type="reset" class="button button-quiet">Clear form</button></div>
+      </form>
+      <p id="suggestion-status" class="feature-status" role="status" aria-live="polite"></p>
+      <details class="review-demo"><summary>Local administrator-review simulation</summary><p>This queue exists only in this page's memory. It has no sign-in, administrator authorization, persistence or public publishing. Reloading clears every item. No information is sent or saved.</p><div id="venue-review-queue" class="venue-review-queue" role="list"></div></details>
+    </section>
+    <section class="review-demo"><strong>Venue data review:</strong> the supplied workbook contains candidate records from several sources, including user-submitted and conflicting entries. They require duplicate review and manual address/table verification before any listing is published. This page intentionally keeps them out of the public-facing preview. Standard external directions links can be added from verified addresses without buying a map API.</section>
+  </main>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html">Venue Finder</a><a href="standings.html">League Tables</a><a href="historic-results.html">Results</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+</body>
+</html>

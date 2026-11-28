@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="breakdish-local-preview" content="synthetic-only">
+  <title>Local Match Workflow Preview | BREAK DISH</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .workflow-preview-banner { padding: 12px 20px; border-bottom: 1px solid var(--gold); background: #272019; color: #ffe2a1; text-align: center; font-weight: 800; }
+    .workflow-preview-chooser { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px auto; padding: 0 16px; }
+    .workflow-preview-chooser a { display: inline-flex; min-height: 44px; align-items: center; padding: 8px 12px; border: 1px solid rgba(213,177,107,.5); color: var(--cream); text-decoration: none; }
+    .workflow-preview-chooser a[aria-current="page"] { color: #171318; background: var(--gold-light); }
+    .workflow-preview-shell { width: min(100% - 32px, 1120px); margin: 0 auto; }
+    .workflow-preview-footer { padding: 24px 16px; color: #d0c4c8; text-align: center; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to match controls</a>
+  <div class="workflow-preview-banner" role="note">LOCAL INTERACTION PREVIEW · SYNTHETIC DATA · API MOCK ONLY · NO PRODUCTION NETWORK</div>
+  <nav class="workflow-preview-chooser" aria-label="Synthetic match type">
+    <a href="?id=synthetic-match-only&amp;type=singles_league">Singles</a>
+    <a href="?id=synthetic-match-only&amp;type=practice">Practice</a>
+    <a href="?id=synthetic-match-only&amp;type=money_match">Money Match</a>
+    <a href="?id=synthetic-match-only&amp;type=team_league">Team League</a>
+    <a href="?id=synthetic-match-only&amp;type=doubles_league">Doubles</a>
+  </nav>
+  <main id="main" class="guide-main match-main" data-match-page>
+    <section class="match-centre-content workflow-preview-shell" aria-label="Synthetic Match Centre">
+      <div class="section-heading">
+        <div><div class="section-kicker" data-match-section-kicker>SYNTHETIC MATCH</div><h1 data-match-page-title>LOCAL PREVIEW</h1></div>
+        <h2 data-match-section-title>LIVE SCOREBOARD.</h2>
+        <p data-match-intro>Sample match data only.</p>
+      </div>
+      <p class="form-status" data-match-status role="status" aria-live="polite" aria-atomic="true">Loading synthetic match…</p>
+      <div class="match-list" data-match-list hidden></div>
+      <div class="match-detail" data-match-detail hidden></div>
+      <dialog class="match-start-dialog" data-start-match-dialog aria-labelledby="start-match-title">
+        <form>
+          <h2 id="start-match-title">Start this match now?</h2>
+          <p data-start-matchup></p>
+          <p data-start-match-status class="form-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <div class="dialog-actions"><button class="button button-gold" type="button" data-confirm-start>Start Match</button><button class="button button-quiet" type="button" formmethod="dialog">Cancel</button></div>
+        </form>
+      </dialog>
+      <dialog class="match-start-dialog match-frame-result-dialog" data-frame-result-dialog aria-labelledby="frame-result-title">
+        <h2 id="frame-result-title">How was the frame won?</h2>
+        <p data-frame-result-winner></p>
+        <label class="match-field"><span>Frame achievement</span><select data-frame-achievement aria-label="How was the frame won?">
+          <option value="" selected disabled>Choose a frame result…</option>
+          <option value="none">None — normal frame win</option><option value="dish">Dish</option><option value="counter_dish">Counter Dish</option>
+          <option value="one_visit_clearance" disabled>One-Visit Clearance — not yet supported</option>
+        </select></label>
+        <label class="match-field" data-frame-result-credit-field hidden><span>Winning player credited</span><select data-frame-result-credit aria-label="Winning player credited for achievement"></select></label>
+        <p class="match-inline-status" data-frame-result-credit-prompt role="status" hidden>Select the winning player to complete this frame result.</p>
+        <p class="match-inline-status" data-frame-result-capability role="status">One-Visit Clearance recording is unavailable until its database, API and statistics support is implemented.</p>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-cancel-frame-result>Cancel</button></div>
+        <p class="form-status" data-frame-result-status role="status" aria-live="polite" aria-atomic="true"></p>
+      </dialog>
+      <dialog class="match-start-dialog" data-match-action-dialog aria-labelledby="match-action-title">
+        <h2 id="match-action-title" data-match-action-title>Confirm scoreboard change</h2>
+        <p data-match-action-message></p>
+        <p class="form-status" data-match-action-status role="status" aria-live="polite" aria-atomic="true"></p>
+        <div class="dialog-actions"><button class="button button-gold" type="button" data-confirm-match-action>Confirm change</button><button class="button button-quiet" type="button" data-cancel-match-action>Cancel</button></div>
+      </dialog>
+    </section>
+  </main>
+  <footer class="workflow-preview-footer">No accounts, live match records, production API or persistent storage are connected.</footer>
+  <script src="match-workflow-preview-api.js"></script>
+  <script type="module" src="match.js"></script>
+</body>
+</html>

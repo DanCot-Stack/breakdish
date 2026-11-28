@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <meta name="breakdish-local-preview" content="true">
+  <meta name="description" content="Create BREAK DISH Flyers and Tournaments, manage approved entries and prepare saved event draws.">
+  <title>Flyers &amp; Tournaments | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="competition-tools.css">
+  <script src="script.js" defer></script>
+  <script type="module" src="events.mjs"></script>
+  <script type="module" src="saved-event-drafts.mjs"></script>
+  <script type="module" src="event-registration.mjs"></script>
+  <script type="module" src="event-entry-management.mjs"></script>
+  <script type="module" src="event-publication-controls.mjs"></script>
+  <script type="module" src="event-persisted-draws.mjs"></script>
+  <script type="module" src="event-public-draws.mjs"></script>
+  <script type="module" src="event-administrators.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="BREAK DISH home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a>
+    <div class="header-controls"><div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="events.html" aria-current="page">Events</a><a href="events.html?create=flyer">Create a Flyer</a><a href="events.html?create=tournament">Create a Tournament</a><a href="venue-finder.html">Venue Finder</a><a href="join-league.html#league-directory">Leagues</a><a href="standings.html">League Tables</a><a href="live-matches.html">Live Matches</a><a href="historic-results.html">Results</a><a href="account.html" data-nav-mobile-account hidden>My Account</a></nav>
+  </header>
+  <main id="main" class="feature-main">
+    <section class="feature-hero">
+      <div><div class="feature-eyebrow">BREAK DISH / COMPETITION STUDIO</div><h1>RUN YOUR<br><em>EVENT.</em></h1><p>Save a private Flyer or Tournament, manage authorised event access and entries, and prepare a persisted Main draw. Match scheduling, scoring and full event operations remain under development.</p></div>
+      <div><span class="status-pill">Draft setup · preview tools</span><p class="feature-help">Single Elimination, Round Robin, Double Round Robin and Group Stage + Knockout have preview engines. The preview does not save entrants, draws or table allocations.</p></div>
+    </section>
+    <section class="studio-card saved-event-drafts" data-saved-event-drafts aria-labelledby="saved-event-drafts-heading">
+      <div class="section-heading"><div><div class="section-kicker">AUTHENTICATED · PERSISTED DRAFT METADATA</div><h2 id="saved-event-drafts-heading">SAVED EVENT <span>STARTER.</span></h2></div><p>Creates an unpublished event record owned by your signed-in account.</p></div>
+      <p class="feature-warning">This saves private event metadata and a required, versioned Rules Library selection. Confirmed Main Singles fixtures can be linked to the shared saved-match engine; Plate progression, table scheduling, publication and payment collection remain separate work.</p>
+      <p class="feature-status" data-saved-event-status role="status" aria-live="polite" aria-atomic="true">Checking your event access…</p>
+      <form data-saved-event-form class="feature-fields" hidden>
+        <label class="feature-field"><span>Event name</span><input name="name" maxlength="160" required></label>
+        <label class="feature-field"><span>Event type</span><select name="eventKind" required><option value="flyer">Flyer</option><option value="tournament">Tournament</option></select></label>
+        <label class="feature-field"><span>Competition format</span><select name="competitionType" required><option value="singles">Singles</option><option value="doubles">Doubles</option><option value="teams">Teams</option></select></label>
+        <label class="feature-field"><span>Flyer mode</span><select name="eventMode" required><option value="official">Official Flyer</option><option value="shadow_test" hidden disabled>Private Shadow/Test Flyer</option></select><small data-shadow-flyer-help>Shadow/Test mode appears only when the isolated event schema and explicit feature flag are available. It remains private and excluded from official player records.</small></label>
+        <label class="feature-field"><span>Ruleset</span><select name="rulesetId" required><option value="">Choose a ruleset</option><option value="international-eightball">International Eightball Rules · EPA v2d (Jan 2026)</option><option value="blackball">Blackball Rules · WPA Rules of Play (21 Oct 2026)</option></select><small>Required. The selected version is saved with this event draft. <a href="rules-library.html">Review Rules Library sources</a>.</small></label>
+        <label class="feature-field"><span>Venue name</span><input name="venue" maxlength="160"></label>
+        <label class="feature-field"><span>Start (Europe/London)</span><input name="startsAt" type="datetime-local"><small>Optional for a planning draft. Invalid or ambiguous clock-change times are rejected.</small></label>
+        <label class="feature-field"><span>End (Europe/London)</span><input name="endsAt" type="datetime-local"></label>
+        <label class="feature-field"><span>Registration deadline (Europe/London)</span><input name="registrationDeadline" type="datetime-local"></label>
+        <label class="feature-field"><span>Entrant capacity</span><input name="capacity" type="number" min="1" max="10000" step="1"></label>
+        <label class="feature-field"><span>Singles Race-to-Frames (optional)</span><input name="raceTo" type="number" min="1" max="250" step="1"><small>Required before creating a saved Singles match from a confirmed draw fixture. Sets are not configured by this field.</small></label>
+        <label class="feature-field feature-full"><span>Description</span><textarea name="description" maxlength="2000" rows="3"></textarea></label>
+        <div class="feature-actions feature-full"><button class="button button-gold" type="submit">Save private event draft</button><button class="button button-quiet" type="button" data-cancel-saved-event-edit hidden>Cancel editing</button><a class="button button-quiet" href="login.html?next=events.html">Sign in</a></div>
+      </form>
+      <div class="saved-event-list-header"><h3>Your manageable saved events</h3><button class="button button-quiet" type="button" data-saved-event-refresh>Refresh list</button></div>
+      <ol class="registration-list" data-saved-event-list aria-live="polite"></ol>
+    </section>
+    <section class="studio-card event-public-draws" data-public-event-draws aria-labelledby="public-event-draws-heading">
+      <div class="section-heading"><div><div class="section-kicker">PUBLIC EVENT INFORMATION · CONFIRMED DRAW ONLY</div><h2 id="public-event-draws-heading">VIEW THE <span>DRAW.</span></h2></div><p>See the confirmed draw for a published Flyer or Tournament.</p></div>
+      <p class="feature-warning">Only published events and server-confirmed current draw versions are shown. Drafts and unpublished event details are not displayed.</p>
+      <div class="feature-fields">
+        <label class="feature-field feature-full"><span>Published event</span><select data-public-draw-event disabled><option value="">Loading published events…</option></select></label>
+        <div class="feature-actions feature-full"><button class="button button-quiet" type="button" data-public-draw-refresh>Refresh published draws</button></div>
+      </div>
+      <p class="feature-status" data-public-draw-status role="status" aria-live="polite" aria-atomic="true">Loading published events…</p>
+      <div class="registration-list" data-public-draw-output aria-live="polite"></div>
+    </section>
+    <section class="studio-card event-player-registration" data-event-player-registration aria-labelledby="event-player-registration-heading">
+      <div class="section-heading"><div><div class="section-kicker">REGISTERED PLAYER · SERVER-VERIFIED ENTRY</div><h2 id="event-player-registration-heading">JOIN AN OPEN <span>SINGLES EVENT.</span></h2></div><p>Enter a published Singles Flyer or Tournament using your signed-in BREAK DISH account.</p></div>
+      <p class="feature-warning">The event service checks registration status, deadline, capacity and duplicate participation. Doubles, Teams and guest event entries are not enabled in this player form.</p>
+      <p class="feature-status" data-event-registration-status role="status" aria-live="polite" aria-atomic="true">Checking your account and open events…</p>
+      <form data-event-registration-form class="feature-fields" hidden>
+        <label class="feature-field feature-full"><span>Published Singles event accepting entries</span><select name="eventId" required><option value="">Choose an open event</option></select></label>
+        <div class="feature-actions feature-full"><button class="button button-gold" type="submit">Enter this Singles event</button><button class="button button-quiet" type="button" data-event-registration-refresh>Refresh events</button></div>
+      </form>
+      <p class="feature-status" data-event-registration-entry role="status" aria-live="polite" aria-atomic="true" hidden></p>
+    </section>
+    <section class="studio-card event-entry-management" data-event-entry-management aria-labelledby="event-entry-management-heading">
+      <div class="section-heading"><div><div class="section-kicker">EVENT-SCOPED · AUTHORISED ORGANISER ACTIONS</div><h2 id="event-entry-management-heading">REVIEW <span>ENTRIES.</span></h2></div><p>Review registered entrants and, where enabled, manage unregistered guest entries for events within your account's event scope.</p></div>
+      <p class="feature-warning">Every decision is checked by the event service and requires a reason. Approval is accepted only when the entrant confirmations and event capacity rules pass. Guest entry controls appear only when the server reports the accepted schema capability; guest names do not create player accounts.</p>
+      <p class="feature-status" data-event-entry-management-status role="status" aria-live="polite" aria-atomic="true">Loading events you can manage…</p>
+      <div class="feature-fields" data-event-entry-management-tools hidden>
+        <label class="feature-field feature-full"><span>Event</span><select data-entry-management-event><option value="">Choose an event</option></select></label>
+        <form class="feature-fields feature-full" data-guest-entry-form hidden>
+          <label class="feature-field feature-full"><span>Guest entrant display name</span><input name="displayName" type="text" maxlength="80" autocomplete="off" required></label>
+          <button class="button button-quiet" type="submit">Add guest entrant</button>
+        </form>
+        <div class="feature-actions feature-full"><button class="button button-quiet" type="button" data-entry-management-refresh>Refresh entries</button></div>
+      </div>
+      <ol class="registration-list" data-event-entry-management-list aria-live="polite"></ol>
+    </section>
+    <section class="studio-card event-publication-controls" data-event-publication-controls aria-labelledby="event-publication-controls-heading">
+      <div class="section-heading"><div><div class="section-kicker">OWNER / EVENT PERMISSION · EXPLICIT PUBLICATION</div><h2 id="event-publication-controls-heading">EVENT <span>READINESS.</span></h2></div><p>Publish an event or open/close its registration through the existing event permissions.</p></div>
+      <p class="feature-warning">Publishing makes the event listing visible to the public. Registration is a separate action. Each change requires an explicit confirmation and reason; the event service rechecks authority and lifecycle conditions.</p>
+      <p class="feature-status" data-event-publication-status role="status" aria-live="polite" aria-atomic="true">Loading events with publication or registration access…</p>
+      <div class="feature-fields" data-event-publication-tools hidden>
+        <label class="feature-field feature-full"><span>Event</span><select data-event-publication-select><option value="">Choose an event</option></select></label>
+        <p class="feature-help feature-full" data-event-publication-current></p>
+        <form class="feature-fields feature-full" data-event-publish-form hidden>
+          <label class="feature-check feature-full"><input type="checkbox" name="confirmPublic" required><span>I confirm the event details are ready to be visible in the public event listing.</span></label>
+          <button class="button button-gold" type="submit">Publish event listing</button>
+        </form>
+        <form class="feature-fields feature-full" data-event-registration-state-form hidden>
+          <label class="feature-check feature-full"><input type="checkbox" name="confirmChange" required><span>I confirm this registration status change.</span></label>
+          <label class="feature-field feature-full"><span>Reason (required)</span><textarea name="reason" maxlength="1000" rows="2" required></textarea></label>
+          <button class="button button-quiet" type="submit" data-event-registration-state-submit>Change registration status</button>
+        </form>
+      </div>
+    </section>
+    <section class="studio-card event-persisted-draws" data-persisted-event-draws aria-labelledby="event-persisted-draws-heading">
+      <div class="section-heading"><div><div class="section-kicker">SAVED EVENT DATA · EVENT-SCOPED DRAW PERMISSION</div><h2 id="event-persisted-draws-heading">PREPARE THE <span>DRAW.</span></h2></div><p>Prepare, review and confirm a persisted Main draw for an event where your account has draw-management permission.</p></div>
+      <p class="feature-warning">Only server-approved entries with confirmed participants can enter the draw. Preparing saves a draft; confirming publishes that version to participants. This source slice supports Single Elimination, Round Robin and Double Round Robin. An optional Single Elimination Plate takes losers from one saved Main round; byes are excluded and later entrants resolve only from saved match results. Linked Singles matches use the shared Match Engine. Queue persistence and result-correction cascades remain unavailable here.</p>
+      <p class="feature-status" data-persisted-draw-status role="status" aria-live="polite" aria-atomic="true">Loading events with draw or table-management access…</p>
+      <div class="feature-fields" data-persisted-draw-tools hidden>
+        <label class="feature-field feature-full"><span>Event</span><select data-persisted-draw-event><option value="">Choose an event</option></select></label>
+        <form class="feature-fields feature-full" data-persisted-draw-prepare hidden>
+          <label class="feature-field"><span>Entrant order</span><select name="selectionMode" required><option value="random">Secure random draw</option><option value="manual">Manual order (requires entry-management access)</option></select></label>
+          <label class="feature-field"><span>Draw structure</span><select name="competitionFormat" required><option value="single_elimination">Single Elimination</option><option value="round_robin">Round Robin</option><option value="double_round_robin">Double Round Robin</option></select></label>
+          <label class="feature-check feature-full"><input type="checkbox" name="plateEnabled"><span>Add a Plate fed by losers from one Main single-elimination round</span></label>
+          <label class="feature-field" hidden><span>Plate qualifying Main round</span><select name="plateQualifyingRound"><option value="1">Round 1</option><option value="2">Round 2</option><option value="3">Round 3</option></select></label>
+          <label class="feature-field"><span>First fixture date and time</span><input name="firstScheduledAt" type="datetime-local" required></label>
+          <label class="feature-field"><span>Days between rounds</span><input name="intervalDays" type="number" min="1" max="365" value="7" required></label>
+          <label class="feature-field feature-full" data-draw-replacement-reason hidden><span>Reason for replacing the confirmed draw (10–1000 characters)</span><textarea name="replacementReason" minlength="10" maxlength="1000" rows="3" disabled></textarea></label>
+          <label class="feature-check feature-full"><input type="checkbox" name="confirmDraft" required><span>I confirm this action will save a draft draw using eligible entries. It will not be published until separately confirmed.</span></label>
+          <button class="button button-gold" type="submit" data-draw-prepare-submit>Save draft draw</button>
+          <div class="feature-full" data-manual-draw-order hidden><p class="feature-help">Set the entrant order. For Single Elimination you can also choose each opening opponent and bye below. Pending, rejected and waitlisted entries cannot be placed. The server rechecks the approved roster before saving.</p><ol class="registration-list" data-manual-draw-order-list></ol></div>
+          <section class="feature-full" data-manual-draw-pairings hidden aria-label="Manual first-round opponent selection"><h3>Choose opening opponents, byes and fixture times</h3><p class="feature-help">Every approved entrant must appear once. A bye advances that entrant to the next round. Set an optional time for each opening match; blank fields use the round default. A fixture time is not a table reservation: allocate its saved match to enforce shared table and player conflict checks. Saved pairings and times become part of an immutable draft; create a replacement draw version with a reason if an unstarted confirmed bracket needs correction.</p><div data-manual-draw-pairings-list></div></section>
+        </form>
+        <ol class="registration-list feature-full" data-persisted-draw-list aria-live="polite"></ol>
+        <form class="feature-fields feature-full" data-persisted-draw-confirm hidden>
+          <label class="feature-check feature-full"><input type="checkbox" name="confirmDraw" required><span>I have reviewed this saved draw and confirm it should be published to event participants.</span></label>
+          <button class="button button-gold" type="submit">Confirm and publish draw</button>
+        </form>
+      </div>
+    </section>
+    <section id="event-administrator-management" class="studio-card" aria-labelledby="event-administrator-heading" hidden>
+      <div class="section-heading"><div><div class="section-kicker">SAVED EVENT ACCESS · OWNER / SUPER ADMIN</div><h2 id="event-administrator-heading">EVENT <span>ADMINISTRATORS.</span></h2></div></div>
+      <p>Appoint and revoke registered event administrators. Each change is server-authorised and retained in the event audit history.</p>
+      <p id="event-administrator-status" class="feature-status" role="status" aria-live="polite"></p>
+      <label class="feature-field" for="event-administrator-event">Saved event</label>
+      <select id="event-administrator-event" aria-describedby="event-administrator-help" disabled><option value="">Loading your event access…</option></select>
+      <small id="event-administrator-help" class="feature-help">Only events you own or manage as a Super Admin are shown here.</small>
+      <div id="event-administrator-tools" hidden>
+        <section class="registration-panel" aria-labelledby="event-admin-appoint-heading">
+          <h3 id="event-admin-appoint-heading">Appoint an administrator</h3>
+          <form id="event-admin-candidate-search" class="feature-fields">
+            <label class="feature-field feature-full" for="event-admin-candidate-query">Find a registered account by display name</label>
+            <input id="event-admin-candidate-query" name="query" type="search" minlength="2" maxlength="80" required autocomplete="off" placeholder="Enter at least two characters">
+            <div class="feature-actions feature-full"><button class="button button-quiet" type="submit">Search accounts</button></div>
+          </form>
+          <ul id="event-admin-candidate-results" class="registration-list" aria-label="Matching registered accounts"></ul>
+          <form id="event-admin-appointment-form" hidden>
+            <p id="event-admin-selected-candidate" class="feature-help" aria-live="polite"></p>
+            <input type="hidden" name="userId">
+            <div class="feature-fields">
+              <label class="feature-field" for="event-admin-role"><span>Event-scoped role</span>
+                <select id="event-admin-role" name="role" required><option value="organiser">Event Organiser</option><option value="official">Event Official</option></select>
+              </label>
+              <fieldset class="feature-field feature-full event-admin-permissions"><legend>Event permissions</legend>
+                <label class="feature-check"><input type="checkbox" name="permission" value="view_private" checked><span>View private event information</span></label>
+                <label class="feature-check"><input type="checkbox" name="permission" value="manage_event" checked><span>Manage event details</span></label>
+                <label class="feature-check"><input type="checkbox" name="permission" value="manage_entries" checked><span>Manage entrants and registration</span></label>
+                <label class="feature-check"><input type="checkbox" name="permission" value="manage_draw" checked><span>Manage draws and fixtures</span></label>
+                <label class="feature-check"><input type="checkbox" name="permission" value="manage_tables" checked><span>Manage venues, tables and allocations</span></label>
+                <label class="feature-check"><input type="checkbox" name="permission" value="manage_publication" checked><span>Manage event publication</span></label>
+                <label class="feature-check"><input type="checkbox" name="permission" value="manage_disputes" checked><span>Manage authorised results and disputes</span></label>
+              </fieldset>
+            </div>
+            <p class="feature-help">Event appointments do not grant Super Admin access, ownership or access to other events. Appointed administrators cannot appoint or revoke administrators.</p>
+            <div class="feature-actions"><button class="button button-gold" type="submit">Appoint event administrator</button><button class="button button-quiet" type="button" data-cancel-event-admin-selection>Cancel</button></div>
+          </form>
+        </section>
+        <section class="registration-panel" aria-labelledby="event-admin-current-heading">
+          <h3 id="event-admin-current-heading">Current administrators</h3>
+          <ul id="event-admin-current-list" class="registration-list"></ul>
+        </section>
+        <details class="feature-advanced">
+          <summary>Appointment and revocation history</summary>
+          <ol id="event-admin-history" class="registration-list"></ol>
+        </details>
+      </div>
+    </section>
+    <aside class="local-only-notice" role="note"><strong>DRAW PREVIEW — SYNTHETIC DATA ONLY</strong>The Flyer/Tournament setup, entrants, draws and table allocation below stay in this page's memory and are cleared on refresh. The saved Event Administrators panel above is a separate authenticated feature and makes requests only for signed-in event owners or Super Admins.</aside>
+
+    <section class="event-entry-paths" aria-labelledby="event-paths-title">
+      <h2 id="event-paths-title">Choose what you are planning</h2>
+      <div class="event-path-grid">
+        <button type="button" class="event-path-card" data-start-event="flyer" aria-pressed="true"><span class="section-kicker">ONE DAY BY DEFAULT</span><strong>Create a Flyer</strong><span>A streamlined event setup. Change the duration when your Flyer needs more than one day.</span></button>
+        <button type="button" class="event-path-card" data-start-event="tournament" aria-pressed="false"><span class="section-kicker">FLEXIBLE SCHEDULE</span><strong>Create a Tournament</strong><span>A fuller planning flow for multi-day events, groups, return legs and detailed scheduling.</span></button>
+      </div>
+      <p id="event-kind-status" class="feature-status" role="status" aria-live="polite">Flyer planning selected. Default event duration: one day.</p>
+    </section>
+
+    <section class="studio-card" aria-labelledby="studio-title">
+      <h2 id="studio-title">CREATE A FLYER PREVIEW</h2>
+      <ol class="wizard-progress" aria-label="Event preview steps">
+        <li><button type="button" data-step-button="0" aria-current="step">1. Event setup</button></li>
+        <li><button type="button" data-step-button="1">2. Entrants</button></li>
+        <li><button type="button" data-step-button="2">3. Review &amp; draw</button></li>
+      </ol>
+      <form id="event-wizard" novalidate>
+        <section data-wizard-step="0" aria-labelledby="setup-heading">
+          <h3 id="setup-heading" tabindex="-1">Event details</h3>
+          <div class="feature-fields">
+            <label class="feature-field"><span>Event name</span><input name="name" maxlength="160" required placeholder="e.g. Friday Night Flyer"></label>
+            <input type="hidden" name="eventType" value="flyer">
+            <label class="feature-field"><span>Organiser display name <small>preview only</small></span><input name="organiser" maxlength="120" required value="Local preview organiser"></label>
+            <label class="feature-field feature-full"><span>Description</span><textarea name="description" maxlength="2000" rows="3" placeholder="What players need to know"></textarea></label>
+            <label class="feature-field"><span>Competition category</span><select name="category"><option value="singles">Singles</option><option value="doubles">Doubles</option><option value="team">Team</option></select></label>
+            <label class="feature-field"><span>Start date and time</span><input name="startsAt" type="datetime-local" required><small>Interpreted as Europe/London time, including daylight-saving validation.</small></label>
+            <label class="feature-field"><span>Planned event duration (days)</span><input name="durationDays" type="number" min="1" max="90" value="1" required><small>Flyer starts at one day. Extend this when scheduled rounds need more time.</small></label>
+            <label class="feature-field"><span>Registration opens</span><input name="registrationOpensAt" type="datetime-local"><small>Planned opening time only. The local registration switch starts CLOSED and is not controlled by this date.</small></label>
+            <label class="feature-field"><span>Registration closes</span><input name="registrationClosesAt" type="datetime-local"><small>Must close before the event starts.</small></label>
+            <section class="event-lifecycle-preview feature-full" aria-labelledby="event-lifecycle-heading">
+              <h4 id="event-lifecycle-heading">Publication and registration</h4>
+              <div class="event-lifecycle-grid">
+                <div class="event-lifecycle-state">
+                  <span class="section-kicker">PUBLICATION</span>
+                  <span class="event-state-pill event-state-draft">DRAFT · UNPUBLISHED</span>
+                  <small>Publication is not available here. This is a static preview label, not a saved or public event state.</small>
+                </div>
+                <div class="event-lifecycle-state">
+                  <span class="section-kicker">REGISTRATION</span>
+                  <button id="toggle-preview-registration" class="registration-state-button is-closed" type="button" aria-pressed="false" aria-controls="registration-state-status">Registration: CLOSED</button>
+                  <small>This local rehearsal switch controls only the in-memory entry list. It does not open real registration.</small>
+                </div>
+              </div>
+              <p id="registration-state-status" class="feature-status" role="status" aria-live="polite" aria-atomic="true">Preview registration is CLOSED. Open it to add synthetic entries.</p>
+            </section>
+            <label class="feature-field feature-full"><span>Venue and physical table inventory</span><textarea name="venueInventories" rows="3" placeholder="Example Cue Club | 1, 3, 8&#10;Community Hall | Main Table"></textarea><small>One venue per line: venue name | exact table numbers or labels. Enter one value for a single-table venue. Up to 20 venues and 500 tables in this local preview. Free-text labels are preview-only; saved venue/table inventory is not connected here. No real venue data is verified.</small></label>
+            <label class="feature-field"><span>Maximum entrants</span><input name="maximumParticipants" type="number" min="2" max="512" value="32" required></label>
+            <label class="feature-field" data-tournament-schedule><span>Days between Tournament rounds</span><input name="roundIntervalDays" type="number" min="1" max="365" value="1" required><small>Flyer rounds are arranged on the selected day in this preview.</small></label>
+            <label class="feature-field"><span>Group count (Group Stage)</span><input name="groupCount" type="number" min="2" max="26"></label>
+            <label class="feature-field"><span>Qualifiers per group</span><input name="qualifiersPerGroup" type="number" min="1" max="64"></label>
+            <label class="feature-field"><span>Competition system</span><select name="format" id="competition-format" required></select><small id="format-description" class="feature-help" aria-live="polite"></small></label>
+            <label class="feature-field"><span>Race-to target (frames to win)</span><input name="raceTo" type="number" min="1" max="250" required><small>Enter a target. First to N wins; up to 2N−1 possible frames (maximum 500 per match).</small></label>
+          </div>
+          <div id="format-catalog" class="format-card-grid" aria-label="Competition format availability"></div>
+          <details class="feature-advanced"><summary>Registration, visibility and organiser options</summary>
+            <div class="feature-fields">
+              <p class="feature-help feature-full">The current API can save basic event details only. Online registration, organiser permissions, draw versions and publication are not connected here.</p>
+              <label class="feature-field"><span>Entry approval policy</span><select name="registrationApproval"><option value="approval">Organiser approval required</option><option value="open">Eligible entries approved automatically</option></select><small>This is distinct from whether registration is currently open.</small></label>
+              <label class="feature-field"><span>Audience planning note</span><select name="audience"><option value="public">Public audience intended</option><option value="private">Private audience intended</option><option value="unlisted">Unlisted access intended</option></select><small>Planning only. It does not publish the event or change access.</small></label>
+              <label class="feature-field feature-check"><input name="waitlistEnabled" type="checkbox" checked><span>Allow a waiting list when capacity is reached</span></label>
+              <label class="feature-field"><span>Entry fee (information only, GBP)</span><input name="entryFee" type="number" min="0" max="10000" step="0.01" placeholder="Optional"><small>No payment is requested or processed.</small></label>
+              <label class="feature-field"><span>Additional authorised organisers</span><input name="additionalOrganisers" maxlength="500" placeholder="Names for planning only"></label>
+              <label class="feature-field"><span>Win points</span><input name="winPoints" type="number" min="0" max="1000"></label>
+              <label class="feature-field"><span>Loss points</span><input name="lossPoints" type="number" min="0" max="1000"></label>
+              <label class="feature-field"><span>Points per frame won</span><input name="pointsPerFrame" type="number" min="0" max="1000"></label>
+              <label class="feature-field feature-check"><input name="reverseReturnLeg" type="checkbox" checked><span>Double Round Robin: reverse sides for home-and-away return fixtures</span></label>
+              <p class="feature-help feature-full">Race-to matches cannot draw. Draw points and Blackball Shootout remain unavailable until their competition rules and result model are approved.</p>
+              <label class="feature-field feature-check"><input name="verifiedAccounts" type="checkbox"><span>Require verified accounts <small>Preview setting only</small></span></label>
+              <label class="feature-field" data-knockout-draw-mode><span>Single Elimination draw method</span><select name="drawMode"><option value="random">Random draw</option><option value="manual">Manual placements after registration closes</option></select><small>Manual mode opens an editor in the review step; every approved entrant needs one unique position.</small></label>
+              <label class="feature-field feature-check"><input name="announcements" type="checkbox" checked><span>Plan event announcements and notifications</span></label>
+              <label class="feature-field feature-check"><input name="paymentTracking" type="checkbox"><span>Track entry-payment status manually <small>No payments are processed</small></span></label>
+            </div>
+          </details>
+          <details class="feature-advanced"><summary>Optional The Plate</summary>
+            <div class="feature-fields">
+              <label class="feature-field feature-check"><input name="plateEnabled" type="checkbox"><span>Enable separate Plate preview</span></label>
+              <label class="feature-field"><span>Qualifying Main Draw round</span><select name="plateRound"><option value="1">Round 1 losers</option><option value="2">Round 2 losers</option><option value="3">Round 3 losers</option></select></label>
+              <label class="feature-field"><span>Plate Race-to target</span><input name="plateRaceTo" type="number" min="1" max="250"></label>
+              <p class="feature-help feature-full">Only entrants who lose in the selected completed knockout round qualify. The Plate remains separate from the Main Draw and Double Elimination.</p>
+            </div>
+          </details>
+          <div class="feature-actions"><button class="button button-gold" type="button" data-next-step>Next: entrants</button></div>
+        </section>
+        <section data-wizard-step="1" aria-labelledby="entrants-heading" hidden>
+          <h3 id="entrants-heading" tabindex="-1">Entrant list</h3>
+          <p class="feature-help">This rehearsal uses a fixed, clearly synthetic roster. It does not search real accounts or add permanent league teams. Real profile selection requires an authenticated, eligibility-checked API.</p>
+          <section class="event-lifecycle-preview" aria-labelledby="entrant-registration-heading">
+            <h4 id="entrant-registration-heading">Registration state</h4>
+            <button id="toggle-preview-registration-entries" class="registration-state-button is-closed" type="button" aria-pressed="false" aria-controls="registration-state-status-entries">Registration: CLOSED</button>
+            <p id="registration-state-status-entries" class="feature-status" role="status" aria-live="polite" aria-atomic="true">Preview registration is CLOSED. Open it to add synthetic entries.</p>
+          </section>
+          <div id="registration-controls" class="registration-controls" aria-live="polite"></div>
+          <div class="feature-actions"><button class="button button-gold" type="button" id="add-preview-entry">Add to local registration preview</button><button class="button button-quiet" type="button" data-load-synthetic>Load synthetic 8-entry example</button></div>
+          <p id="registration-status" class="feature-status" role="status" aria-live="polite"></p>
+          <div id="registration-list" class="registration-list" aria-label="In-memory event registration preview"></div>
+          <div class="feature-actions"><button class="button button-quiet" type="button" data-previous-step>Back</button><button class="button button-gold" type="button" data-next-step>Next: review</button></div>
+        </section>
+        <section data-wizard-step="2" aria-labelledby="review-heading" hidden>
+          <h3 id="review-heading" tabindex="-1">Review before generating</h3>
+          <p class="feature-warning" data-draw-rehearsal-warning>Registration must be CLOSED before a draw or fixture preview can be generated. Closing does not publish the event.</p>
+          <section id="manual-draw-editor" class="manual-draw-editor" aria-labelledby="manual-draw-heading" hidden>
+            <h4 id="manual-draw-heading">Manual draw placement · local preview</h4>
+            <p class="feature-help">Assign each approved synthetic entrant a unique seed/slot position. This is a local rehearsal and does not create or publish an official draw.</p>
+            <div id="manual-draw-placements" class="manual-draw-placements"></div>
+          </section>
+          <div id="event-review" class="demo-event-summary"></div>
+          <p id="wizard-status" class="feature-status" role="status" aria-live="polite"></p>
+          <div class="feature-actions"><button class="button button-quiet" type="button" data-previous-step>Back</button><button class="button button-gold" type="button" id="create-local-event">Generate local preview</button></div>
+        </section>
+      </form>
+    </section>
+
+    <section id="event-preview" class="studio-card" aria-labelledby="preview-heading" hidden>
+      <div class="section-heading"><div><div class="section-kicker">SYNTHETIC DRAW / IN-MEMORY ONLY</div><h2 id="preview-heading">EVENT <span>PREVIEW.</span></h2></div><p id="preview-subtitle"></p></div>
+      <div id="preview-summary" class="demo-event-summary"></div>
+      <div id="draw-output" class="draw-rounds"></div>
+      <div class="feature-actions"><button type="button" class="button button-quiet" id="allocate-demo-tables">Allocate synthetic physical tables</button><button type="button" class="button button-quiet" id="prepare-plate" hidden>Preview The Plate qualifiers</button></div>
+      <p id="draw-status" class="feature-status" role="status" aria-live="polite"></p>
+      <div id="allocation-output"></div>
+    </section>
+    <section class="review-demo" aria-label="Persistence and access status"><strong>Integration boundary:</strong> the saved-event starter above uses the authenticated event API for real unpublished metadata. The separate draw, entrant and table-allocation preview below remains synthetic and in memory only; it deliberately does not write those examples to saved event records.</section>
+  </main>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html">Venue Finder</a><a href="standings.html">League Tables</a><a href="historic-results.html">Results</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+</body>
+</html>

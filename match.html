@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#100e11">
+  <meta name="theme-color" content="#07101d">
   <meta name="description" content="Follow BREAK DISH matches and record frame-by-frame scores." />
   <meta name="breakdish-api-url" content="https://api.break-dish.com">
   <title>Match Centre | BREAK DISH</title>
@@ -12,7 +12,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
-  <script src="match.js" defer></script>
+  <script type="module" src="match.js"></script>
+  <link rel="stylesheet" href="site-theme.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -22,7 +23,7 @@
       <div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div>
       <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
     </div>
-    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="index.html#tables">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="index.html#fixtures">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="standings.html">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
   </header>
   <main id="main" class="guide-main match-main" data-match-page>
     <section class="guide-hero match-hero">
@@ -33,6 +34,60 @@
     </section>
     <section class="match-centre-content" aria-labelledby="match-centre-heading">
       <div class="section-heading"><div><div class="section-kicker" data-match-section-kicker>LIVE / UPCOMING / COMPLETED</div><h2 id="match-centre-heading" data-match-section-title>MATCHES.<br><span>ON THE TABLE.</span></h2></div><p data-match-intro>Competition schedules and results appear here when organisers publish them.</p></div>
+      <section class="match-journey" data-match-journey data-singles-journey aria-labelledby="match-journey-title">
+        <div class="match-journey-heading"><div><div class="section-kicker">SINGLES MATCH JOURNEY</div><h3 id="match-journey-title">SET UP. <span>PLAY. REVIEW.</span></h3></div><p>Use the league’s published Race-to format. Match Centre records and confirms results through the existing authorised Match Engine.</p></div>
+        <div class="match-journey-links" role="group" aria-label="Singles Match Centre destinations">
+          <a class="match-journey-link" href="match.html?type=singles_league"><span class="section-kicker">FIXTURES</span><strong>Singles League matches</strong><span>Browse published fixtures and open the permission-checked scoreboard.</span></a>
+          <a class="match-journey-link" href="match.html?type=singles_league&amp;status=completed"><span class="section-kicker">RESULTS</span><strong>Completed Singles results</strong><span>Review public match summaries and recorded frame history.</span></a>
+          <a class="match-journey-link" href="player-statistics.html?tab=history"><span class="section-kicker">YOUR RECORD</span><strong>My match history</strong><span>Open the authenticated history for matches linked to your account.</span></a>
+          <a class="match-journey-link" href="practice.html"><span class="section-kicker">SEPARATE PRACTICE</span><strong>Practice Mode</strong><span>Open private Practice sessions and their separate history.</span></a>
+        </div>
+        <section class="match-journey-organiser" data-match-setup aria-labelledby="match-setup-title" hidden>
+          <h4 id="match-setup-title">Schedule a Singles League fixture</h4>
+          <p class="match-journey-help">This setup is available to active league owners and administrators. Choose distinct active members and the league’s current Race-to format.</p>
+          <p class="form-status" data-match-setup-status role="status" aria-live="polite" aria-atomic="true">Checking your league access…</p>
+          <div class="match-journey-managed-leagues" data-match-setup-links></div>
+        </section>
+        <section class="practice-availability" aria-labelledby="casual-guest-title">
+          <div class="section-kicker">PRIVATE / CASUAL / NOT A LEAGUE FIXTURE</div>
+          <h4 id="casual-guest-title">PLAY A CASUAL SINGLES MATCH.</h4>
+          <p>This standalone record belongs only to you. A guest is recorded by display name and never receives an account or registered-player statistics.</p>
+          <form class="practice-invitation-form" data-guest-match-create data-match-type="casual_singles" data-match-endpoint="/api/me/casual-singles" hidden>
+            <label class="match-field"><span>Guest opponent display name</span><input name="guestDisplayName" required maxlength="80" autocomplete="off"></label>
+            <label class="match-field"><span>Race to frames</span><input name="raceTo" type="number" min="1" max="250" value="3" required inputmode="numeric"></label>
+            <button class="button button-gold" type="submit">Create private Casual Singles match</button>
+            <p class="form-status" data-guest-match-status role="status" aria-live="polite"></p>
+          </form>
+          <p data-guest-match-login hidden><a class="button button-quiet" href="login.html?next=match.html">Sign in to create a private Casual Singles match</a></p>
+        </section>
+      </section>
+      <section class="match-journey practice-journey" data-practice-journey aria-labelledby="practice-journey-title" hidden>
+        <div class="match-journey-heading"><div><div class="section-kicker">PRIVATE / NON-COMPETITIVE</div><h3 id="practice-journey-title">PRACTICE. <span>PLAY. REVIEW.</span></h3></div><p>Eligible saved Practice Matches use the shared server-authorised scoreboard and keep their results and statistics separate from competitive records.</p></div>
+        <div class="match-journey-links" role="group" aria-label="Practice Match destinations">
+          <a class="match-journey-link" href="match.html?type=practice"><span class="section-kicker">PRIVATE SESSIONS</span><strong>Your Practice Matches</strong><span>View sessions linked to your account and open an authorised scoreboard.</span></a>
+          <a class="match-journey-link" href="match.html?type=practice&amp;status=completed"><span class="section-kicker">COMPLETED</span><strong>Practice results</strong><span>Review completed sessions and their saved frame details.</span></a>
+          <a class="match-journey-link" href="player-statistics.html?tab=practice"><span class="section-kicker">SEPARATE TOTALS</span><strong>Practice history &amp; statistics</strong><span>Open your private Practice history and eligible Practice totals.</span></a>
+        </div>
+        <section class="practice-availability" aria-labelledby="practice-player-selection-title">
+          <div class="section-kicker">NEW SESSION SETUP</div><h4 id="practice-player-selection-title">INVITE A PRACTICE PARTNER.</h4>
+          <p>Use the private invitation flow to invite a registered player. They can accept or decline, and you review their acceptance before the Match Engine creates a saved session. The current invitations require both players to have registered accounts.</p>
+          <a class="button button-gold" href="practice.html#practice-invitation-setup">Create a Practice invitation <span aria-hidden="true">↗</span></a>
+          <a class="button button-quiet" href="login.html" data-practice-login hidden>Sign in to view private Practice Matches</a>
+        </section>
+        <section class="practice-availability" aria-labelledby="practice-guest-title">
+          <div class="section-kicker">PRIVATE / NON-COMPETITIVE</div>
+          <h4 id="practice-guest-title">PRACTICE WITH A GUEST.</h4>
+          <p>Only your registered account owns the saved session. Guest names and Practice results remain private to you and outside competitive totals.</p>
+          <form class="practice-invitation-form" data-guest-match-create data-match-type="practice" data-match-endpoint="/api/me/practice-matches/guest" hidden>
+            <label class="match-field"><span>Guest opponent display name</span><input name="guestDisplayName" required maxlength="80" autocomplete="off"></label>
+            <label class="match-field"><span>Race to frames</span><input name="raceTo" type="number" min="1" max="250" value="3" required inputmode="numeric"></label>
+            <button class="button button-gold" type="submit">Create private guest Practice Match</button>
+            <p class="form-status" data-guest-match-status role="status" aria-live="polite"></p>
+          </form>
+          <p data-guest-match-login hidden><a class="button button-quiet" href="login.html?next=match.html%3Ftype%3Dpractice">Sign in to create a guest Practice Match</a></p>
+        </section>
+        <p class="practice-capability-note">Dish and Counter Dish are supported. One-Visit Clearance is not recorded. Test-only Practice Matches are excluded from ordinary player history and Practice statistics.</p>
+      </section>
       <p class="form-status" data-match-status role="status" aria-live="polite" aria-atomic="true">Loading matches…</p>
       <div class="match-list" data-match-list></div>
       <div class="match-detail" data-match-detail hidden></div>
@@ -46,6 +101,61 @@
             <button class="button button-quiet" type="submit">Cancel</button>
           </div>
         </form>
+      </dialog>
+      <dialog class="match-start-dialog match-frame-result-dialog" data-frame-result-dialog aria-labelledby="frame-result-title">
+        <h2 id="frame-result-title">How was the frame won?</h2>
+        <p data-frame-result-winner></p>
+          <div class="match-achievement-options" role="group" aria-label="Choose the frame result">
+            <button class="match-achievement-choice is-normal-win" type="button" data-frame-achievement-option="none" aria-pressed="false">
+              <span class="match-achievement-choice-mark" aria-hidden="true">✓</span>
+              <span class="match-achievement-choice-title">Normal Win</span>
+              <span class="match-achievement-choice-note">No special achievement</span>
+            </button>
+            <button class="match-achievement-choice" type="button" data-frame-achievement-option="dish" aria-pressed="false">
+              <img src="assets/scoreboard/achievements/02_Dish_Full_Card.png" width="724" height="724" alt="">
+              <span class="match-achievement-choice-title">Dish</span>
+            </button>
+            <button class="match-achievement-choice" type="button" data-frame-achievement-option="counter_dish" aria-pressed="false">
+              <img src="assets/scoreboard/achievements/03_Counter_Dish_Full_Card.png" width="724" height="724" alt="">
+              <span class="match-achievement-choice-title">Counter Dish</span>
+            </button>
+            <button class="match-achievement-choice is-unavailable" type="button" data-frame-achievement-option="one_visit_clearance"
+              aria-pressed="false" aria-describedby="frame-result-capability" disabled>
+              <img src="assets/scoreboard/achievements/04_One_Visit_Clearance_Full_Card.png" width="724" height="724" alt="">
+              <span class="match-achievement-choice-title">One-Visit Clearance</span>
+              <span class="match-achievement-choice-note">Recording unavailable</span>
+            </button>
+          </div>
+          <label class="match-field match-achievement-value" hidden>
+            <span>Frame result</span>
+            <select data-frame-achievement aria-hidden="true" tabindex="-1">
+            <option value="" selected disabled>Choose a frame result…</option>
+              <option value="none">Normal Win</option>
+            <option value="dish">Dish</option>
+            <option value="counter_dish">Counter Dish</option>
+            <option value="one_visit_clearance" disabled>One-Visit Clearance — not yet supported</option>
+          </select>
+        </label>
+        <label class="match-field" data-frame-result-credit-field hidden>
+          <span>Winning player credited</span>
+          <select data-frame-result-credit aria-label="Winning player credited for achievement"></select>
+        </label>
+        <p class="match-inline-status" data-frame-result-credit-prompt role="status" hidden>Select the winning player to complete this frame result.</p>
+          <p class="match-inline-status" id="frame-result-capability" data-frame-result-capability role="status">One-Visit Clearance recording is unavailable until its database, API and statistics support is implemented.</p>
+        <div class="dialog-actions">
+            <button class="button button-gold" type="button" data-confirm-frame-result disabled>Confirm Frame Winner</button>
+          <button class="button button-quiet" type="button" data-cancel-frame-result>Cancel</button>
+        </div>
+        <p class="form-status" data-frame-result-status role="status" aria-live="polite" aria-atomic="true"></p>
+      </dialog>
+      <dialog class="match-start-dialog" data-match-action-dialog aria-labelledby="match-action-title">
+        <h2 id="match-action-title" data-match-action-title>Confirm scoreboard change</h2>
+        <p data-match-action-message></p>
+        <p class="form-status" data-match-action-status role="status" aria-live="polite" aria-atomic="true"></p>
+        <div class="dialog-actions">
+          <button class="button button-gold" type="button" data-confirm-match-action>Confirm change</button>
+          <button class="button button-quiet" type="button" data-cancel-match-action>Cancel</button>
+        </div>
       </dialog>
       <div class="match-page-actions"><a class="text-link" href="match.html">All matches <span aria-hidden="true">↗</span></a><a class="text-link" href="index.html#home">Back to home <span aria-hidden="true">↗</span></a></div>
     </section>

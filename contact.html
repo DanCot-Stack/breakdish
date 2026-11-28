@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Contact BREAK DISH using the website contact form.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Contact | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="site-theme.css">
+  <script src="script.js" defer></script>
+</head>
+<body class="contact-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="BREAK DISH — Home of Pool">
+      <img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League">
+      <span class="brand-tagline">Home of Pool</span>
+    </a>
+    <div class="header-controls">
+      <div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
+    </div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="standings.html">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
+  </header>
+  <main class="legal-main contact-main" id="main">
+    <div class="legal-heading">
+      <div class="section-kicker">BREAK DISH / CONTACT</div>
+      <h1>GET IN<br><em>TOUCH.</em></h1>
+      <p>Send a general enquiry to BREAK DISH. The form is delivered by the configured contact service; if that service is unavailable, the page will tell you and keep your message in the form.</p>
+    </div>
+    <section class="contact-form-panel" aria-labelledby="contact-form-title">
+      <h2 id="contact-form-title">Contact form</h2>
+      <p>Please do not include passwords, payment details or other sensitive information.</p>
+      <form id="contact-form" class="contact-form" novalidate>
+        <div class="contact-form-grid">
+          <label for="contact-name">Your name</label>
+          <input id="contact-name" name="name" type="text" autocomplete="name" maxlength="120" required>
+          <label for="contact-email">Email address</label>
+          <input id="contact-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+          <label for="contact-topic">Enquiry topic</label>
+          <input id="contact-topic" name="topic" type="text" maxlength="120" required>
+          <label for="contact-message">Message</label>
+          <textarea id="contact-message" name="message" rows="7" maxlength="5000" required></textarea>
+        </div>
+        <div class="contact-honeypot" aria-hidden="true"><label for="contact-website">Leave this field empty</label><input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+        <div class="contact-form-actions"><button class="button button-gold" type="submit">Send enquiry</button><p id="form-status" role="status" aria-live="polite"></p></div>
+      </form>
+      <p class="contact-privacy-note">See the <a href="privacy.html">Privacy &amp; Cookies notice</a> for the current explanation of contact-form handling.</p>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="BREAK DISH — Home of Pool"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to BREAK DISH.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="contact.html" aria-current="page">Contact</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div>
+    <div class="footer-bottom"><span>© <span id="year"></span> BREAK DISH. All rights reserved.</span></div>
+  </footer>
+</body>
+</html>

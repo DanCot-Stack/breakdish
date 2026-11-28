@@ -7,28 +7,78 @@ import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { createLeagueStore, LeagueStoreError } from "./league-store.js";
 import { createCompetitionStore } from "./competition-store.js";
 import { createMatchStore } from "./match-store.js";
+import { createPracticeInvitationStore } from "./practice-invitation-store.js";
 import { createEmailSender } from "./mailer.js";
 import { createProfileStore } from "./profile-store.js";
+import { createStatisticsStore } from "./statistics-store.js";
+import { createStandingsStore } from "./standings-store.js";
+import { StandingsConfigurationError } from "./standings.js";
+import { createTournamentStore } from "./tournament-store.js";
 import { createPlatformRoleStore, PlatformRoleError } from "./platform-role-store.js";
+import { createSuperAdminReadStore, SuperAdminReadInputError } from "./super-admin-read-store.js";
+import { createSuperAdminPlayerProfileStore, SuperAdminPlayerProfileError, validateSuperAdminPlayerProfileEdit } from "./super-admin-player-profile-store.js";
+import { createSoftTestErrorReportStore, SoftTestErrorReportInputError } from "./soft-test-error-reports.js";
+import {
+  createSuperAdminProfileBrowserSignupGuard,
+  getGuardedSuperAdminSignupFailureCategory,
+  observeGuardedSuperAdminSignupResponse
+} from "./super-admin-profile-browser-registration.mjs";
 import { validateSubmission } from "./validation.js";
 
 const configuredPort = Number(process.env.PORT);
 const port = Number.isInteger(configuredPort) && configuredPort >= 0 ? configuredPort : 3001;
-const allowedOrigins = new Set(
-  (process.env.ALLOWED_ORIGINS || "http://localhost:5500,http://127.0.0.1:5500")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean)
-);
-
 let server;
 let emailSender;
 let authModulePromise;
 let profileStorePromise;
+let statisticsStorePromise;
+let standingsStorePromise;
 let leagueStorePromise;
 let competitionStorePromise;
 let matchStorePromise;
+let practiceInvitationStorePromise;
 let platformRoleStorePromise;
+let tournamentStorePromise;
+let superAdminReadStorePromise;
+let superAdminPlayerProfileStorePromise;
+let superAdminProfileDatabasePromise;
+const softTestErrorReportStore = createSoftTestErrorReportStore();
+const SUPER_ADMIN_PLAYER_PROFILE_EDITS_ENABLED = false;
+const GUEST_MATCH_BODY_FIELDS = new Set(["guestDisplayName", "raceTo", "frames", "framePattern", "formatName", "scheduledAt", "venue"]);
+
+function isGuardedSuperAdminProfileBrowserProcess() {
+  try {
+    if (process.env.NODE_ENV !== "test" ||
+        process.env.BREAKDISH_SUPER_ADMIN_PROFILE_BROWSER_ACCEPTANCE !== "1" ||
+        process.env.BREAKDISH_HARNESS_TEST_DATABASE_NAME !== "breakdish_super_admin_profile_browser_test" ||
+        process.env.BREAKDISH_EXPECTED_DB_HOST !== "127.0.0.1" ||
+        process.env.BREAKDISH_EXPECTED_DB_NAME !== "breakdish_super_admin_profile_browser_test" ||
+        process.env.BREAKDISH_EXPECTED_DB_ROLE !== "breakdish_api_runtime_test" ||
+        process.env.BREAKDISH_EXPECTED_DB_TLS_MODE !== "verify-full" ||
+        !process.env.BREAKDISH_EXPECTED_DB_PORT || !process.env.BREAKDISH_EXPECTED_DB_CA_FILE ||
+        process.env.SUPER_ADMIN_PROFILE_DATABASE_ROLE !== "breakdish_super_admin_profile_test" ||
+        !process.env.SUPER_ADMIN_PROFILE_DATABASE_URL ||
+        process.env.BREAKDISH_PROFILE_MIGRATION_ROLE !== "breakdish_profile_migration_test" ||
+        typeof process.send !== "function") return false;
+
+    const runtime = new URL(process.env.DATABASE_URL || "");
+    const fixture = new URL(process.env.TEST_DATABASE_URL || "");
+    const profile = new URL(process.env.SUPER_ADMIN_PROFILE_DATABASE_URL);
+    const expectedPort = process.env.BREAKDISH_EXPECTED_DB_PORT;
+    const expectedCa = process.env.BREAKDISH_EXPECTED_DB_CA_FILE;
+    const matches = (url, role) => url.protocol === "postgresql:" &&
+      url.hostname === "127.0.0.1" && url.port === expectedPort &&
+      decodeURIComponent(url.pathname.slice(1)) === "breakdish_super_admin_profile_browser_test" &&
+      decodeURIComponent(url.username) === role && url.password === "" &&
+      url.searchParams.get("sslmode") === "verify-full" &&
+      url.searchParams.get("sslrootcert") === expectedCa &&
+      !url.searchParams.has("options") && !url.searchParams.has("role");
+    return matches(runtime, "breakdish_api_runtime_test") &&
+      matches(fixture, "postgres") && matches(profile, "breakdish_super_admin_profile_test");
+  } catch {
+    return false;
+  }
+}
 
 async function getConfiguredAuth() {
   authModulePromise ??= import("./auth.js");
@@ -38,6 +88,16 @@ async function getConfiguredAuth() {
 async function getConfiguredProfileStore() {
   profileStorePromise ??= import("./auth.js").then(({ database }) => createProfileStore(database));
   return profileStorePromise;
+}
+
+async function getConfiguredStatisticsStore() {
+  statisticsStorePromise ??= import("./auth.js").then(({ database }) => createStatisticsStore(database));
+  return statisticsStorePromise;
+}
+
+async function getConfiguredStandingsStore() {
+  standingsStorePromise ??= import("./auth.js").then(({ database }) => createStandingsStore(database));
+  return standingsStorePromise;
 }
 
 async function getConfiguredLeagueStore() {
@@ -51,13 +111,51 @@ async function getConfiguredCompetitionStore() {
 }
 
 async function getConfiguredMatchStore() {
-  matchStorePromise ??= import("./auth.js").then(({ database }) => createMatchStore(database));
+  matchStorePromise ??= import("./auth.js").then(({ database }) => createMatchStore(database, {
+    eventGuestMatchLifecycle: process.env.NODE_ENV !== "production" &&
+      process.env.BREAKDISH_EVENT_GUEST_ENTRANTS_ENABLED === "true" &&
+      process.env.BREAKDISH_EVENT_GUEST_MATCH_ENGINE_ENABLED === "true",
+    shadowFlyerModeEnabled: process.env.NODE_ENV !== "production" &&
+      process.env.BREAKDISH_SHADOW_FLYER_MODE_ENABLED === "true",
+    sharedPhysicalTableReservations: process.env.NODE_ENV !== "production" &&
+      process.env.BREAKDISH_SHARED_PHYSICAL_TABLE_RESERVATIONS_ENABLED === "true"
+  }));
   return matchStorePromise;
+}
+
+async function getConfiguredPracticeInvitationStore() {
+  practiceInvitationStorePromise ??= Promise.all([
+    import("./auth.js"), getConfiguredMatchStore()
+  ]).then(([{ database }, matches]) => createPracticeInvitationStore(database, matches));
+  return practiceInvitationStorePromise;
 }
 
 async function getConfiguredPlatformRoleStore() {
   platformRoleStorePromise ??= import("./auth.js").then(({ database }) => createPlatformRoleStore(database));
   return platformRoleStorePromise;
+}
+
+async function getConfiguredSuperAdminReadStore() {
+  superAdminReadStorePromise ??= import("./auth.js").then(({ database }) => createSuperAdminReadStore(database));
+  return superAdminReadStorePromise;
+}
+
+async function getConfiguredSuperAdminPlayerProfileStore() {
+  superAdminPlayerProfileStorePromise ??= (async () => {
+    superAdminProfileDatabasePromise ??= import("./super-admin-profile-database.js").then(({ createConfiguredSuperAdminProfileDatabase }) =>
+      createConfiguredSuperAdminProfileDatabase(process.env));
+    const profileDatabase = await superAdminProfileDatabasePromise;
+    return createSuperAdminPlayerProfileStore(profileDatabase);
+  })();
+  return superAdminPlayerProfileStorePromise;
+}
+
+async function getConfiguredTournamentStore() {
+  tournamentStorePromise ??= import("./auth.js").then(({ database }) => createTournamentStore(database, {
+    shadowFlyerModeEnabled: process.env.NODE_ENV !== "production" &&
+      process.env.BREAKDISH_SHADOW_FLYER_MODE_ENABLED === "true"
+  }));
+  return tournamentStorePromise;
 }
 
 function createConfiguredEmailSender() {
@@ -67,15 +165,108 @@ function createConfiguredEmailSender() {
   return createEmailSender();
 }
 
+const PUBLIC_COMPETITIVE_MATCH_TYPES = new Set([
+  "team_league", "singles_league", "doubles_league"
+]);
+
+function isPublicCompetitiveMatch(match) {
+  return match?.isOfficial === true
+    && match?.testOnly !== true
+    && PUBLIC_COMPETITIVE_MATCH_TYPES.has(match?.type)
+    && ["scheduled", "in_progress", "awaiting_confirmation", "disputed", "completed"].includes(match?.status);
+}
+
+function publicMatchSummary(match) {
+  return {
+    id: match.id,
+    type: match.type,
+    status: match.status === "scheduled" ? "scheduled" : match.status === "completed" ? "completed" : "live",
+    homeTeam: match.homeTeam ?? null,
+    awayTeam: match.awayTeam ?? null,
+    homeSideName: match.homeSideName ?? null,
+    awaySideName: match.awaySideName ?? null,
+    homeScore: Number(match.homeScore || 0),
+    awayScore: Number(match.awayScore || 0),
+    publicSummary: true
+  };
+}
+
+function publicMatchDetail(result) {
+  return {
+    match: publicMatchSummary(result.match),
+    publicSummary: true
+  };
+}
+
+function publicLiveMatch(match) {
+  return {
+    ...publicMatchSummary(match),
+    publicSummary: true
+  };
+}
+
+function publicMatchListItem(match) {
+  const {
+    startedAt: _startedAt,
+    framesTotal: _framesTotal,
+    framesCompleted: _framesCompleted,
+    framesRemaining: _framesRemaining,
+    winnerSide: _winnerSide,
+    raceTo: _raceTo,
+    tournamentEventStatus: _tournamentEventStatus,
+    currentFrame: _currentFrame,
+    ...summary
+  } = match;
+  return summary;
+}
+
 function createApp({
   getAuthInstance = getConfiguredAuth,
   getProfileStore = getConfiguredProfileStore,
+  getStatisticsStore = getConfiguredStatisticsStore,
   getLeagueStore = getConfiguredLeagueStore,
   getCompetitionStore = getConfiguredCompetitionStore,
   getMatchStore = getConfiguredMatchStore,
-  getPlatformRoleStore = getConfiguredPlatformRoleStore
+  getPracticeInvitationStore = getConfiguredPracticeInvitationStore,
+  getPlatformRoleStore = getConfiguredPlatformRoleStore,
+  getSuperAdminReadStore = getConfiguredSuperAdminReadStore,
+  getSoftTestErrorReportStore = async () => softTestErrorReportStore,
+  getSuperAdminPlayerProfileStore = getConfiguredSuperAdminPlayerProfileStore,
+  getStandingsStore = getConfiguredStandingsStore,
+  getTournamentStore = getConfiguredTournamentStore,
+  enableSuperAdminProfileBrowserAcceptance = false,
+  enableGuardedRegistrationIntegration = false
 } = {}) {
   const app = express();
+  const allowedOrigins = new Set(
+    (process.env.ALLOWED_ORIGINS || "http://localhost:5500,http://127.0.0.1:5500")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+  );
+  // This is a process-local capability supplied only by the dedicated guarded
+  // disposable browser worker. Environment variables alone never open the gate.
+  const registrationOnlyMarker = process.env.BREAKDISH_SUPER_ADMIN_REGISTRATION_INTEGRATION_ONLY;
+  const guardedProfileBrowserAcceptanceEnabled = registrationOnlyMarker == null &&
+    enableSuperAdminProfileBrowserAcceptance === true &&
+    isGuardedSuperAdminProfileBrowserProcess();
+  // The focused registration integration uses the same independently verified
+  // disposable process context, but deliberately does not enable profile edits.
+  const guardedRegistrationIntegrationEnabled = registrationOnlyMarker === "1" &&
+    enableGuardedRegistrationIntegration === true &&
+    isGuardedSuperAdminProfileBrowserProcess();
+  const guardedSignupEnabled = guardedProfileBrowserAcceptanceEnabled || guardedRegistrationIntegrationEnabled;
+  const profileEditingEnabled = SUPER_ADMIN_PLAYER_PROFILE_EDITS_ENABLED || guardedProfileBrowserAcceptanceEnabled;
+  const guardedSignupDiagnosticRequests = new WeakSet();
+  const sendGuardedSignupDiagnostic = (req, category) => {
+    if (!req || guardedSignupDiagnosticRequests.has(req)) return;
+    guardedSignupDiagnosticRequests.add(req);
+    try {
+      if (guardedSignupEnabled && process.connected && typeof process.send === "function") {
+        process.send({ type: "diagnostic", category }, () => {});
+      }
+    } catch { /* Diagnostic IPC must never change API request handling. */ }
+  };
 
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -107,7 +298,15 @@ function createApp({
     next();
   });
 
+  if (guardedSignupEnabled) {
+    app.post("/api/auth/sign-up/email", createSuperAdminProfileBrowserSignupGuard());
+  }
+
   app.all("/api/auth/*splat", async (req, res, next) => {
+    observeGuardedSuperAdminSignupResponse(req, res, {
+      enabled: guardedSignupEnabled,
+      report: (category) => sendGuardedSignupDiagnostic(req, category)
+    });
     try {
       const auth = await getAuthInstance();
       return toNodeHandler(auth)(req, res, next);
@@ -139,6 +338,29 @@ function createApp({
       res.status(429).json({ error: "Too many profile requests. Please wait before trying again." });
     }
   });
+  const superAdminReadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({ error: "Too many platform overview requests. Please wait before trying again." });
+    }
+  });
+  const softTestErrorReportLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: "Too many test error reports. Please contact the BREAK DISH owner with the reference already shown." })
+  });
+  const superAdminProfileEditLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: "Too many player profile edit requests. Please wait before trying again." })
+  });
   const leagueCreateLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     limit: 5,
@@ -167,6 +389,20 @@ function createApp({
     legacyHeaders: false,
     handler: (_req, res) => res.status(429).json({ error: "Too many scoreboard changes. Please wait before trying again." })
   });
+  const practiceInvitationCreateLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: "Too many Practice invitations. Please try again later." })
+  });
+  const practiceInvitationActionLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 30,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: "Too many Practice invitation requests. Please wait before trying again." })
+  });
   const platformRoleMutationLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 30,
@@ -174,11 +410,27 @@ function createApp({
     legacyHeaders: false,
     handler: (_req, res) => res.status(429).json({ error: "Too many platform role changes. Please wait before trying again." })
   });
+  const eventAdministratorReadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: "Too many event administrator requests. Please wait before trying again." })
+  });
+  const eventAdministratorMutationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: "Too many event administrator changes. Please try again later." })
+  });
 
   app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
   app.get("/api/me", async (req, res, next) => {
     try {
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      res.set("Pragma", "no-cache");
       const auth = await getAuthInstance();
       const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
       if (!session) return res.status(401).json({ error: "Please sign in to continue." });
@@ -199,6 +451,8 @@ function createApp({
 
   app.get("/api/me/profile", profileLimiter, async (req, res, next) => {
     try {
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      res.set("Pragma", "no-cache");
       const auth = await getAuthInstance();
       const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
       if (!session) return res.status(401).json({ error: "Please sign in to continue." });
@@ -213,8 +467,54 @@ function createApp({
     }
   });
 
+  app.get("/api/me/statistics", profileLimiter, async (req, res, next) => {
+    try {
+      const auth = await getAuthInstance();
+      const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+      if (!session) return res.status(401).json({ error: "Please sign in to view your player statistics." });
+      const statistics = await (await getStatisticsStore()).getPersonalStatistics(session.user.id);
+      res.set("Cache-Control", "no-store");
+      return res.json({ statistics });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/me/matches", profileLimiter, async (req, res, next) => {
+    try {
+      const auth = await getAuthInstance();
+      const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+      if (!session) return res.status(401).json({ error: "Please sign in to view your match history." });
+      const parsePositiveInteger = (value, fallback, maximum) => {
+        if (value === undefined) return fallback;
+        if (typeof value !== "string" || !/^[1-9]\d{0,5}$/.test(value)) return null;
+        const parsed = Number(value);
+        return Number.isSafeInteger(parsed) && parsed <= maximum ? parsed : null;
+      };
+      const page = parsePositiveInteger(req.query.page, 1, 100_000);
+      const pageSize = parsePositiveInteger(req.query.pageSize, 20, 50);
+      const type = typeof req.query.type === "string" && req.query.type ? req.query.type : null;
+      if (!page || !pageSize) return res.status(400).json({ error: "Choose a valid match-history page." });
+      const from = req.query.from;
+      const to = req.query.to;
+      if ((from !== undefined && typeof from !== "string") || (to !== undefined && typeof to !== "string")) {
+        return res.status(400).json({ error: "Choose a valid match-history date range." });
+      }
+      const historyOptions = { type, page, pageSize };
+      if (from !== undefined) historyOptions.from = from;
+      if (to !== undefined) historyOptions.to = to;
+      const history = await (await getStatisticsStore()).getPersonalMatchHistory(session.user.id, historyOptions);
+      res.set("Cache-Control", "no-store, max-age=0");
+      return res.json({ history });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.put("/api/me/profile", profileLimiter, async (req, res, next) => {
     try {
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      res.set("Pragma", "no-cache");
       const auth = await getAuthInstance();
       const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
       if (!session) return res.status(401).json({ error: "Please sign in to continue." });
@@ -434,6 +734,111 @@ function createApp({
         name, startsOn: body.startsOn || null, endsOn: body.endsOn || null
       });
       return res.status(201).json({ season });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/leagues/:leagueId/seasons/:seasonId/standings", async (req, res, next) => {
+    try {
+      if (!isUuid(req.params.leagueId) || !isUuid(req.params.seasonId)) {
+        return res.status(400).json({ error: "Enter valid league and season IDs." });
+      }
+      const competitionType = req.query.format;
+      if (!isStandingsType(competitionType)) return res.status(400).json({ error: "Choose Team, Singles or Doubles League standings." });
+      const standings = await (await getStandingsStore()).getPublishedStandings(
+        req.params.leagueId, req.params.seasonId, competitionType
+      );
+      res.set("Cache-Control", "no-store, max-age=0");
+      if (!standings) return res.status(404).json({ error: "No official standings table has been published for this competition." });
+      return res.json({ standings });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/leagues/:leagueId/seasons/:seasonId/standings/:competitionType/rules", async (req, res, next) => {
+    try {
+      if (!isUuid(req.params.leagueId) || !isUuid(req.params.seasonId) || !isStandingsType(req.params.competitionType)) {
+        return res.status(400).json({ error: "Enter valid league, season and competition format values." });
+      }
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in as a league owner or administrator to view standings configuration." });
+      const versions = await (await getStandingsStore()).listRuleVersions(
+        req.params.leagueId, req.params.seasonId, session.user.id, req.params.competitionType
+      );
+      res.set("Cache-Control", "no-store, max-age=0");
+      return res.json({ versions });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.put("/api/leagues/:leagueId/seasons/:seasonId/standings/:competitionType/rules", competitionMutationLimiter, async (req, res, next) => {
+    try {
+      if (!isUuid(req.params.leagueId) || !isUuid(req.params.seasonId) || !isStandingsType(req.params.competitionType)) {
+        return res.status(400).json({ error: "Enter valid league, season and competition format values." });
+      }
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in as a league owner or administrator to configure official standings." });
+      const body = asRecord(req.body);
+      if (body.competitionType !== req.params.competitionType) {
+        return res.status(400).json({ error: "The rules format must match the selected league competition." });
+      }
+      const version = await (await getStandingsStore()).createRuleVersion(
+        req.params.leagueId, req.params.seasonId, session.user.id, body
+      );
+      return res.status(201).json({ version });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/leagues/:leagueId/seasons/:seasonId/standings/:competitionType/versions/:versionId/publish", competitionMutationLimiter, async (req, res, next) => {
+    let diagnosticOperation = "standings-publication-authentication";
+    try {
+      if (!isUuid(req.params.leagueId) || !isUuid(req.params.seasonId) || !isUuid(req.params.versionId) ||
+          !isStandingsType(req.params.competitionType)) {
+        return res.status(400).json({ error: "Enter valid league, season, format and version values." });
+      }
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in as a league owner or administrator to publish official standings." });
+      diagnosticOperation = "standings-rule-version-list";
+      const versions = await (await getStandingsStore()).listRuleVersions(
+        req.params.leagueId, req.params.seasonId, session.user.id, req.params.competitionType
+      );
+      const selected = versions.find(({ id }) => id === req.params.versionId);
+      if (!selected) return res.status(404).json({ error: "This standings rule version could not be found." });
+      diagnosticOperation = "standings-rule-version-publication";
+      const standings = await (await getStandingsStore()).publishRuleVersion(
+        req.params.leagueId, req.params.seasonId, session.user.id, req.params.versionId
+      );
+      return res.json({ standings });
+    } catch (error) {
+      if (process.env.NODE_ENV === "test" && process.env.BREAKDISH_STANDINGS_PUBLICATION_DIAGNOSTICS === "1") {
+        const sqlState = typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code)
+          ? error.code
+          : null;
+        console.error(`BREAKDISH_STANDINGS_PUBLICATION_FAILURE:${JSON.stringify({
+          operation: diagnosticOperation,
+          sqlState
+        })}`);
+      }
+      return next(error);
+    }
+  });
+
+  app.post("/api/leagues/:leagueId/seasons/:seasonId/standings/:competitionType/withdraw", competitionMutationLimiter, async (req, res, next) => {
+    try {
+      if (!isUuid(req.params.leagueId) || !isUuid(req.params.seasonId) || !isStandingsType(req.params.competitionType)) {
+        return res.status(400).json({ error: "Enter valid league, season and competition format values." });
+      }
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in as a league owner or administrator to withdraw official standings." });
+      const result = await (await getStandingsStore()).withdrawPublishedRules(
+        req.params.leagueId, req.params.seasonId, req.params.competitionType, session.user.id, req.body?.reason
+      );
+      return res.json(result);
     } catch (error) {
       return next(error);
     }
@@ -661,6 +1066,113 @@ function createApp({
     return auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
   };
 
+  const requireSuperAdminSession = async (req, res) => {
+    res.set("Cache-Control", "private, no-store, max-age=0");
+    res.set("Pragma", "no-cache");
+    const session = await platformSession(req);
+    if (!session?.user?.id) {
+      res.status(401).json({ error: "Please sign in to continue." });
+      return null;
+    }
+    await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+    return session;
+  };
+
+  app.post("/api/test-errors", softTestErrorReportLimiter, async (req, res, next) => {
+    try {
+      const result = (await getSoftTestErrorReportStore()).record(req.body);
+      return res.status(202).json({ recorded: true, reference: result.report.reference });
+    } catch (error) {
+      if (error instanceof SoftTestErrorReportInputError) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      return next(error);
+    }
+  });
+
+  app.get("/api/platform/super-admin/test-errors", superAdminReadLimiter, async (req, res, next) => {
+    try {
+      const session = await requireSuperAdminSession(req, res);
+      if (!session) return;
+      const reports = (await getSoftTestErrorReportStore()).list(100);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      res.set("Pragma", "no-cache");
+      return res.json({ reports, retentionHours: 72, storage: "process-memory" });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/platform/super-admin/dashboard", superAdminReadLimiter, async (req, res, next) => {
+    try {
+      const session = await requireSuperAdminSession(req, res);
+      if (!session) return;
+      const summary = await (await getSuperAdminReadStore()).getDashboardSummary();
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      res.set("Pragma", "no-cache");
+      return res.json({ summary });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/platform/super-admin/players", superAdminReadLimiter, async (req, res, next) => {
+    try {
+      const session = await requireSuperAdminSession(req, res);
+      if (!session) return;
+      const rawPage = req.query.page;
+      const rawPageSize = req.query.pageSize;
+      const page = rawPage === undefined ? 1 : Number(rawPage);
+      const pageSize = rawPageSize === undefined ? 20 : Number(rawPageSize);
+      if ((rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d*$/.test(rawPage))) ||
+          (rawPageSize !== undefined && (typeof rawPageSize !== "string" || !/^[1-9]\d*$/.test(rawPageSize)))) {
+        return res.status(400).json({ error: "Choose a valid result page." });
+      }
+      const result = await (await getSuperAdminReadStore()).listPlayers({
+        search: req.query.search,
+        profileState: req.query.profileState,
+        page,
+        pageSize
+      });
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      res.set("Pragma", "no-cache");
+      return res.json(result);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/platform/super-admin/players/:playerId/profile", superAdminReadLimiter, async (req, res, next) => {
+    try {
+      const session = await requireSuperAdminSession(req, res);
+      if (!session) return;
+      if (!profileEditingEnabled) {
+        return res.status(503).json({ error: "Player profile editing is disabled pending separate local activation approval." });
+      }
+      const profile = await (await getSuperAdminPlayerProfileStore()).getProfile(session.user.id, req.params.playerId);
+      return res.json({ profile });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.patch("/api/platform/super-admin/players/:playerId/profile", superAdminProfileEditLimiter, async (req, res, next) => {
+    try {
+      const session = await requireSuperAdminSession(req, res);
+      if (!session) return;
+      if (!profileEditingEnabled) {
+        return res.status(503).json({ error: "Player profile editing is disabled pending separate local activation approval." });
+      }
+      const { targetUserId, profile } = validateSuperAdminPlayerProfileEdit(req.params.playerId, req.body);
+      const updatedProfile = await (await getSuperAdminPlayerProfileStore()).updateProfile(
+        session.user.id, targetUserId, profile
+      );
+      return res.json({ profile: updatedProfile });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/platform/roles/admins", async (req, res, next) => {
     try {
       const session = await platformSession(req);
@@ -716,10 +1228,89 @@ function createApp({
   });
 
   const matchStore = () => getMatchStore();
+  const tournamentStore = () => getTournamentStore();
   const matchSession = async (req) => {
     const auth = await getAuthInstance();
     return auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
   };
+  const invitationSession = async (req, res) => {
+    const session = await matchSession(req);
+    if (!session) res.status(401).json({ error: "Sign in with a registered player account to continue." });
+    return session;
+  };
+
+  app.get("/api/me/practice-invitations", practiceInvitationActionLimiter, async (req, res, next) => {
+    try {
+      const session = await invitationSession(req, res);
+      if (!session) return;
+      const result = await (await getPracticeInvitationStore()).list(session.user.id);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json(result);
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/me/practice-invitations", practiceInvitationCreateLimiter, async (req, res, next) => {
+    try {
+      const session = await invitationSession(req, res);
+      if (!session) return;
+      const submitted = asRecord(req.body);
+      const details = {
+        ...(Object.hasOwn(submitted, "formatName") ? { formatName: submitted.formatName } : {}),
+        ...(Object.hasOwn(submitted, "raceTo") ? { raceTo: submitted.raceTo } : {}),
+        ...(Object.hasOwn(submitted, "frames") ? { frames: submitted.frames } : {}),
+        ...(Object.hasOwn(submitted, "framePattern") ? { framePattern: submitted.framePattern } : {})
+      };
+      const result = await (await getPracticeInvitationStore()).create(session.user.id, details);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.status(201).json(result);
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/practice-invitations/preview", practiceInvitationActionLimiter, async (req, res, next) => {
+    try {
+      const session = await invitationSession(req, res);
+      if (!session) return;
+      const token = typeof req.body?.token === "string" ? req.body.token : "";
+      const result = await (await getPracticeInvitationStore()).preview(session.user.id, token);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json(result);
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/practice-invitations/respond", practiceInvitationActionLimiter, async (req, res, next) => {
+    try {
+      const session = await invitationSession(req, res);
+      if (!session) return;
+      const token = typeof req.body?.token === "string" ? req.body.token : "";
+      const decision = req.body?.decision;
+      const result = await (await getPracticeInvitationStore()).respond(session.user.id, token, decision);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json(result);
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/me/practice-invitations/:invitationId/confirm", practiceInvitationActionLimiter, async (req, res, next) => {
+    try {
+      const session = await invitationSession(req, res);
+      if (!session) return;
+      if (!isUuid(req.params.invitationId)) return res.status(400).json({ error: "Enter a valid Practice invitation." });
+      const result = await (await getPracticeInvitationStore()).confirm(session.user.id, req.params.invitationId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.status(201).json(result);
+    } catch (error) { return next(error); }
+  });
+
+  app.delete("/api/me/practice-invitations/:invitationId", practiceInvitationActionLimiter, async (req, res, next) => {
+    try {
+      const session = await invitationSession(req, res);
+      if (!session) return;
+      if (!isUuid(req.params.invitationId)) return res.status(400).json({ error: "Enter a valid Practice invitation." });
+      const result = await (await getPracticeInvitationStore()).cancel(session.user.id, req.params.invitationId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json(result);
+    } catch (error) { return next(error); }
+  });
+
   const parseFrameNumber = (value) => {
     const number = Number(value);
     return Number.isInteger(number) && number >= 1 && number <= 99 ? number : null;
@@ -756,7 +1347,18 @@ function createApp({
         { historicResults: true, unlimited: true }
       );
       res.set("Cache-Control", "no-store, max-age=0");
-      return res.json({ matches });
+      return res.json({ matches: matches.map(publicMatchListItem) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/public/results/latest", async (_req, res, next) => {
+    try {
+      const matches = await (await matchStore()).listMatches({}, null, { publicLatestResults: true });
+      res.set("Cache-Control", "public, max-age=30");
+      res.set("Vary", "Origin");
+      return res.json({ matches: matches.map(publicMatchListItem) });
     } catch (error) {
       return next(error);
     }
@@ -775,10 +1377,26 @@ function createApp({
         if (typeof req.query[key] === "string" && req.query[key]) filters[key] = req.query[key];
       }
       const matches = await (await matchStore()).listMatches(filters, session?.user.id || null);
-      return res.json({ matches });
+      return res.json({ matches: matches.map(publicMatchListItem) });
     } catch (error) {
       return next(error);
     }
+  });
+
+  app.get("/api/public/matches/nearby", async (req, res, next) => {
+    try {
+      const kind = req.query.kind;
+      if ((kind !== "live" && kind !== "upcoming")
+        || Object.keys(req.query).some((key) => key !== "kind")) {
+        return res.status(400).json({ error: "Choose live or upcoming public matches." });
+      }
+      // Visitor coordinates are never accepted here. Distance is calculated in
+      // the browser against the public, verified venue point only.
+      const matches = await (await matchStore()).listPublicNearbyMatches(kind);
+      res.set("Cache-Control", "public, max-age=20");
+      res.set("Vary", "Origin");
+      return res.json({ matches });
+    } catch (error) { return next(error); }
   });
 
   app.get("/api/matches/live", async (req, res, next) => {
@@ -789,7 +1407,16 @@ function createApp({
         { includeCurrentFrame: true, unlimited: true, excludeTestOnly: true }
       );
       res.set("Cache-Control", "no-store, max-age=0");
-      return res.json({ matches, serverTime: new Date().toISOString() });
+      const visibleMatches = matches.flatMap((match) => {
+        const { viewerCanViewDetails, ...publicFields } = match;
+        if (viewerCanViewDetails === true) return [publicFields];
+        return isPublicCompetitiveMatch(match) ? [publicLiveMatch(match)] : [];
+      });
+      const mayUseMatchClock = matches.some((match) => match.viewerCanViewDetails === true);
+      return res.json({
+        matches: visibleMatches,
+        ...(mayUseMatchClock ? { serverTime: new Date().toISOString() } : {})
+      });
     } catch (error) {
       return next(error);
     }
@@ -803,12 +1430,46 @@ function createApp({
       if (Object.hasOwn(details, "testOnly") || Object.hasOwn(details, "testRequestKey")) {
         return res.status(400).json({ error: "Test-only status can only be assigned through the protected test-practice endpoint." });
       }
+      if (["guestDisplayName", "guestOpponentId", "guestParticipantId", "confirmationMode", "ownerAttestation"].some((key) => Object.hasOwn(details, key))) {
+        return res.status(400).json({ error: "Guest identity and confirmation mode are assigned only by the authenticated guest-match workflow." });
+      }
+      if (details.type === "casual_singles") {
+        return res.status(403).json({ error: "Create Casual Singles matches through the private guest-match workflow." });
+      }
+      if (details.type === "practice") {
+        return res.status(403).json({ error: "Create an ordinary Practice Match through a player invitation." });
+      }
       const match = await (await matchStore()).createMatch(session.user.id, details);
       return res.status(201).json(match);
     } catch (error) {
       return next(error);
     }
   });
+
+  for (const [path, type] of [
+    ["/api/me/casual-singles", "casual_singles"],
+    ["/api/me/practice-matches/guest", "practice"]
+  ]) {
+    app.post(path, matchMutationLimiter, async (req, res, next) => {
+      try {
+        const session = await matchSession(req);
+        if (!session) return res.status(401).json({ error: "Sign in to create a match against a guest opponent." });
+        const body = asRecord(req.body);
+        if (Object.keys(body).some((key) => !GUEST_MATCH_BODY_FIELDS.has(key))) {
+          return res.status(400).json({ error: "Guest match setup accepts only a guest display name and persisted Singles Race-to-Frames details." });
+        }
+        const { guestDisplayName, ...formatDetails } = body;
+        const match = await (await matchStore()).createMatch(
+          session.user.id,
+          { ...formatDetails, type },
+          { guestOpponentName: guestDisplayName }
+        );
+        return res.status(201).json(match);
+      } catch (error) {
+        return next(error);
+      }
+    });
+  }
 
   app.post("/api/platform/test-practice-matches", matchMutationLimiter, async (req, res, next) => {
     try {
@@ -836,10 +1497,13 @@ function createApp({
     }
   });
 
-  app.get("/api/tournaments", async (_req, res, next) => {
+  app.get("/api/tournaments", async (req, res, next) => {
     try {
-      const events = await (await matchStore()).listTournamentEvents();
-      return res.json({ events });
+      const session = await matchSession(req);
+      const store = await tournamentStore();
+      const events = await store.listVisibleEvents(session?.user?.id ?? null);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ events, capabilities: store.capabilities ?? { shadowFlyerModeAvailable: false, guestEventEntrantsAvailable: false } });
     } catch (error) {
       return next(error);
     }
@@ -850,17 +1514,551 @@ function createApp({
       const session = await matchSession(req);
       if (!session) return res.status(401).json({ error: "Sign in to organise a tournament or flyer." });
       const details = asRecord(req.body);
-      if (details.description != null && (typeof details.description !== "string" || details.description.trim().length > 2000)) {
-        return res.status(400).json({ error: "Description must be 2,000 characters or fewer." });
-      }
-      if (details.venue != null && (typeof details.venue !== "string" || details.venue.trim().length > 160)) {
-        return res.status(400).json({ error: "Venue must be 160 characters or fewer." });
-      }
-      const event = await (await matchStore()).createTournamentEvent(session.user.id, details);
+      const event = await (await tournamentStore()).createEvent(session.user.id, details);
       return res.status(201).json({ event });
     } catch (error) {
       return next(error);
     }
+  });
+
+  app.get("/api/tournaments/:eventId", async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      const event=await (await tournamentStore()).getEvent(session?.user?.id ?? null,req.params.eventId);
+      res.set("Cache-Control","private, no-store, max-age=0");
+      return res.json({event});
+    } catch(error) { return next(error); }
+  });
+
+  app.get("/api/tournaments/:eventId/administrators", eventAdministratorReadLimiter, async (req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to manage event administrators."});
+      const result=await (await tournamentStore()).listEventAdministrators(session.user.id,req.params.eventId);
+      res.set("Cache-Control","private, no-store, max-age=0");
+      return res.json(result);
+    } catch(error){return next(error);}
+  });
+
+  app.get("/api/tournaments/:eventId/administrator-candidates", eventAdministratorReadLimiter, async (req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to appoint an event administrator."});
+      const candidates=await (await tournamentStore()).listEventAdministratorCandidates(
+        session.user.id,req.params.eventId,req.query.q
+      );
+      res.set("Cache-Control","private, no-store, max-age=0");
+      return res.json({candidates});
+    } catch(error){return next(error);}
+  });
+
+  app.patch("/api/tournaments/:eventId", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to manage this event."});
+      const event=await (await tournamentStore()).updateEvent(session.user.id,req.params.eventId,asRecord(req.body));
+      return res.json({event});
+    } catch(error) { return next(error); }
+  });
+
+  app.put("/api/tournaments/:eventId/publication", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to manage event publication."});
+      const event=await (await tournamentStore()).setPublicationStatus(session.user.id,req.params.eventId,asRecord(req.body).status);
+      return res.json({event});
+    } catch(error) { return next(error); }
+  });
+
+  app.put("/api/tournaments/:eventId/registration", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to manage event registration."});
+      const body=asRecord(req.body);
+      const event=await (await tournamentStore()).setRegistrationStatus(session.user.id,req.params.eventId,body.status,{confirmed:body.confirmed===true,reason:body.reason});
+      return res.json({event});
+    } catch(error) { return next(error); }
+  });
+
+  app.put("/api/tournaments/:eventId/lifecycle", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to manage this event."});
+      const body=asRecord(req.body);
+      const event=await (await tournamentStore()).setLifecycleStatus(session.user.id,req.params.eventId,body.status,{reason:body.reason});
+      return res.json({event});
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/assignments", eventAdministratorMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to assign event permissions."});
+      const assignment=await (await tournamentStore()).assignRole(session.user.id,req.params.eventId,asRecord(req.body));
+      return res.status(201).json({assignment});
+    } catch(error) { return next(error); }
+  });
+
+  app.delete("/api/tournaments/:eventId/assignments/:assignmentId", eventAdministratorMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to change event permissions."});
+      const result=await (await tournamentStore()).revokeRole(session.user.id,req.params.eventId,req.params.assignmentId,asRecord(req.body).reason);
+      return res.json(result);
+    } catch(error) { return next(error); }
+  });
+
+  app.get("/api/tournaments/:eventId/entries", async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to view event entries."});
+      const entries=await (await tournamentStore()).listEntries(session.user.id,req.params.eventId);
+      res.set("Cache-Control","private, no-store, max-age=0");
+      return res.json({entries});
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/entries", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to register for this event."});
+      const entry=await (await tournamentStore()).registerEntry(session.user.id,req.params.eventId,asRecord(req.body));
+      return res.status(201).json({entry});
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/guest-entrants", eventAdministratorMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to record a Flyer guest entrant."});
+      const entry=await (await tournamentStore()).addGuestEventEntrant(session.user.id,req.params.eventId,asRecord(req.body));
+      return res.status(201).json({entry});
+    } catch(error) { return next(error); }
+  });
+
+  app.patch("/api/tournaments/:eventId/guest-entrants/:entryId", eventAdministratorMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to correct a Flyer guest entrant."});
+      const entry=await (await tournamentStore()).updateGuestEventEntrant(session.user.id,req.params.eventId,req.params.entryId,asRecord(req.body));
+      return res.json({entry});
+    } catch(error) { return next(error); }
+  });
+
+  app.delete("/api/tournaments/:eventId/guest-entrants/:entryId", eventAdministratorMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to withdraw a Flyer guest entrant."});
+      const result=await (await tournamentStore()).withdrawGuestEventEntrant(session.user.id,req.params.eventId,req.params.entryId,asRecord(req.body).reason);
+      return res.json({entry:result});
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/entries/:entryId/confirm", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to confirm this participation."});
+      const result=await (await tournamentStore()).confirmEntryParticipation(session.user.id,req.params.eventId,req.params.entryId);
+      return res.json(result);
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/entries/:entryId/review", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to review this entry."});
+      const body=asRecord(req.body);
+      const result=await (await tournamentStore()).reviewEntry(session.user.id,req.params.eventId,req.params.entryId,body.decision,body.reason);
+      return res.json(result);
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/teams", matchMutationLimiter, async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to register an event team."});
+      const team=await (await tournamentStore()).createEventTeam(session.user.id,req.params.eventId,asRecord(req.body));
+      return res.status(201).json({team});
+    } catch(error){return next(error);}
+  });
+
+  app.post("/api/tournaments/:eventId/teams/:teamId/invitations", matchMutationLimiter, async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to invite an event team member."});
+      const result=await (await tournamentStore()).inviteEventTeamMember(session.user.id,req.params.eventId,req.params.teamId,asRecord(req.body).userId);
+      return res.status(201).json(result);
+    } catch(error){return next(error);}
+  });
+
+  app.post("/api/tournaments/:eventId/teams/:teamId/confirm", matchMutationLimiter, async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to confirm this event team invitation."});
+      const result=await (await tournamentStore()).confirmEventTeamInvitation(session.user.id,req.params.eventId,req.params.teamId);
+      return res.json(result);
+    } catch(error){return next(error);}
+  });
+
+  app.get("/api/tournaments/:eventId/draws", async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      const draws=await (await tournamentStore()).listDraws(session?.user?.id??null,req.params.eventId);
+      res.set("Cache-Control","private, no-store, max-age=0");
+      return res.json({draws});
+    } catch(error){return next(error);}
+  });
+
+  app.post("/api/tournaments/:eventId/draws", matchMutationLimiter, async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to prepare an event draw."});
+      const draw=await (await tournamentStore()).prepareDraw(session.user.id,req.params.eventId,asRecord(req.body));
+      return res.status(201).json({draw});
+    } catch(error){return next(error);}
+  });
+
+  app.post("/api/tournaments/:eventId/draws/:drawId/confirm", matchMutationLimiter, async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to confirm the event draw."});
+      const result=await (await tournamentStore()).confirmDraw(session.user.id,req.params.eventId,req.params.drawId,asRecord(req.body));
+      return res.json({draw:result});
+    } catch(error){return next(error);}
+  });
+
+  app.put("/api/tournaments/:eventId/draws/:drawId/fixtures/:fixtureId/schedule", eventAdministratorMutationLimiter, async(req,res,next)=>{
+    try {
+      if (![req.params.eventId,req.params.drawId,req.params.fixtureId].every(isUuid)) {
+        return res.status(400).json({error:"Enter valid event, draw and fixture IDs."});
+      }
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to reschedule this event fixture."});
+      const body=asRecord(req.body);
+      if(Object.keys(body).some((key)=>!new Set(["scheduledAt","reason"]).has(key))) {
+        return res.status(400).json({error:"Only the new fixture time and a reason can be submitted."});
+      }
+      const correction=await (await tournamentStore()).rescheduleDrawFixture(
+        session.user.id,req.params.eventId,req.params.drawId,req.params.fixtureId,
+        {scheduledAt:body.scheduledAt,reason:body.reason}
+      );
+      return res.status(correction.correction === "saved" ? 200 : 201).json(correction);
+    } catch(error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/draws/:drawId/fixtures/:fixtureId/match", matchMutationLimiter, async(req,res,next)=>{
+    try {
+      if (![req.params.eventId,req.params.drawId,req.params.fixtureId].every(isUuid)) {
+        return res.status(400).json({error:"Enter valid event, draw and fixture IDs."});
+      }
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to create a saved match for this fixture."});
+      if(Object.keys(asRecord(req.body)).length) {
+        return res.status(400).json({error:"Fixture match participants and format are derived from saved event records."});
+      }
+      const match=await (await matchStore()).createMatch(session.user.id,{
+        type:"tournament_flyer",
+        tournamentEventId:req.params.eventId,
+        drawId:req.params.drawId,
+        drawFixtureId:req.params.fixtureId,
+        formatName:"Saved Singles event format"
+      },{eventFixture:true});
+      return res.status(201).json(match);
+    } catch(error){return next(error);}
+  });
+
+  app.get("/api/tournaments/:eventId/audit", async(req,res,next)=>{
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to view event history."});
+      const audit=await (await tournamentStore()).listAudit(session.user.id,req.params.eventId);
+      res.set("Cache-Control","private, no-store, max-age=0");
+      return res.json({audit});
+    } catch(error){return next(error);}
+  });
+
+  app.get("/api/venues", async (req, res, next) => {
+    try {
+      const venues = await (await tournamentStore()).listVerifiedVenues({
+        postcode: req.query.postcode ?? null,
+        town: req.query.town ?? null,
+        limit: req.query.limit == null ? 50 : Number(req.query.limit)
+      });
+      res.set("Cache-Control", "public, max-age=60");
+      return res.json({ venues });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/venues/:venueId", async (req, res, next) => {
+    try {
+      const venue = await (await tournamentStore()).getVerifiedVenue(req.params.venueId);
+      res.set("Cache-Control", "public, max-age=60");
+      return res.json({ venue });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/venues/suggestions", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to suggest a venue." });
+      const venue = await (await tournamentStore()).submitVenueSuggestion(session.user.id, asRecord(req.body));
+      return res.status(201).json({ venue });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/platform/venues/suggestions", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to review venue suggestions." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const suggestions = await (await tournamentStore()).listVenueSuggestions(session.user.id, {
+        limit: req.query.limit == null ? 100 : Number(req.query.limit)
+      });
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ suggestions });
+    } catch (error) { return next(error); }
+  });
+
+  app.put("/api/platform/venues/:venueId/verification", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to verify a venue." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const body = asRecord(req.body);
+      const venue = await (await tournamentStore()).reviewVenueSuggestion(session.user.id, req.params.venueId, body.status, body.reason);
+      return res.json({ venue });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/platform/venues/:venueId/location-verification", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to verify a venue location." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const location = await (await tournamentStore()).recordVenueLocation(
+        session.user.id, req.params.venueId, asRecord(req.body)
+      );
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.status(201).json({ location });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/platform/venues/:venueId/location-verification", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to review venue location history." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const history = await (await tournamentStore()).listVenueLocationHistory(session.user.id, req.params.venueId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ history });
+    } catch (error) { return next(error); }
+  });
+
+  app.put("/api/platform/matches/:matchId/venue-mapping", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to map a match venue." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const body = asRecord(req.body);
+      const mapping = await (await matchStore()).mapMatchVenue(
+        session.user.id, req.params.matchId, body.venueId ?? null, body.reason
+      );
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ mapping });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/platform/matches/:matchId/venue-mapping", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to review match venue history." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const history = await (await matchStore()).listMatchVenueMappingHistory(session.user.id, req.params.matchId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ history });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/platform/venues/:venueId/tables", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to review venue tables." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const tables = await (await tournamentStore()).listVenueTables(session.user.id, req.params.venueId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ tables });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/platform/venues/:venueId/tables", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to maintain venue tables." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const table = await (await tournamentStore()).addVenueTable(session.user.id, req.params.venueId, asRecord(req.body));
+      return res.status(201).json({ table });
+    } catch (error) { return next(error); }
+  });
+
+  app.delete("/api/platform/venues/:venueId/tables/:tableId", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to deactivate venue tables." });
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const table = await (await tournamentStore()).deactivateVenueTable(session.user.id, req.params.venueId, req.params.tableId, asRecord(req.body).reason);
+      return res.json({ table });
+    } catch (error) { return next(error); }
+  });
+
+  app.put("/api/platform/venues/:venueId/table-mode", matchMutationLimiter, async (req,res,next) => {
+    try {
+      const session=await matchSession(req);
+      if(!session) return res.status(401).json({error:"Sign in to change venue inventory mode."});
+      await (await getPlatformRoleStore()).requireSuperAdmin(session.user.id);
+      const body=asRecord(req.body);
+      const venue=await (await tournamentStore()).setVenueTableInventoryMode(session.user.id,req.params.venueId,body.mode,body.reason);
+      return res.json({venue});
+    } catch(error) { return next(error); }
+  });
+
+  app.get("/api/tournaments/:eventId/venues", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      const venues = await (await tournamentStore()).listEventVenues(session?.user?.id ?? null, req.params.eventId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ venues });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/venues", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to assign an event venue." });
+      const link = await (await tournamentStore()).addEventVenue(session.user.id, req.params.eventId, asRecord(req.body).venueId);
+      return res.status(201).json({ venue: link });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/tournaments/:eventId/table-assignments", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to view event table assignments." });
+      const assignments = await (await tournamentStore()).listEventTableAssignments(session.user.id, req.params.eventId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ assignments });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/tournaments/:eventId/table-inventory", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to view event table inventory." });
+      const tables = await (await tournamentStore()).listEventTableInventory(session.user.id, req.params.eventId);
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ tables });
+    } catch (error) { return next(error); }
+  });
+
+  app.get("/api/tournaments/:eventId/table-queue", async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to view the private event table queue." });
+      const status = typeof req.query.status === "string" ? req.query.status : "queued";
+      const queue = await (await tournamentStore()).listEventMatchQueue(session.user.id, req.params.eventId, { status });
+      res.set("Cache-Control", "private, no-store, max-age=0");
+      return res.json({ queue });
+    } catch (error) { return next(error); }
+  });
+
+  app.patch("/api/tournaments/:eventId/table-queue/:queueId/priority", eventAdministratorMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to reprioritise the private event table queue." });
+      const body = asRecord(req.body);
+      if (Object.keys(body).some((key) => !["priority", "reason"].includes(key))) {
+        return res.status(400).json({ error: "Only a queue priority and reason can be submitted." });
+      }
+      const queueItem = await (await tournamentStore()).changeEventMatchQueuePriority(
+        session.user.id, req.params.eventId, req.params.queueId, body.priority, body.reason
+      );
+      return res.json({ queueItem });
+    } catch (error) { return next(error); }
+  });
+
+  app.delete("/api/tournaments/:eventId/table-queue/:queueId", eventAdministratorMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to cancel a private event queue entry." });
+      const result = await (await tournamentStore()).cancelEventMatchQueue(
+        session.user.id, req.params.eventId, req.params.queueId, asRecord(req.body).reason
+      );
+      return res.json({ queueItem: result });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/table-queue/process", eventAdministratorMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to process the private event table queue." });
+      const body = asRecord(req.body);
+      if (Object.keys(body).length) return res.status(400).json({ error: "Queue processing accepts no client-authored scheduling data." });
+      const store = await tournamentStore();
+      const promoted = await store.promoteAvailableEventMatchQueue(req.params.eventId, session.user.id);
+      return res.json({ promotedCount: promoted.length });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/table-assignments", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to assign a table." });
+      const assignment = await (await tournamentStore()).assignEventTable(session.user.id, req.params.eventId, asRecord(req.body));
+      return res.status(201).json({ assignment });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/table-assignments/auto", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to allocate a table for this event match." });
+      const body = asRecord(req.body);
+      if (Object.keys(body).some((key) => !["matchId", "startsAt", "endsAt"].includes(key))) {
+        return res.status(400).json({ error: "Only the saved match and requested time interval can be submitted." });
+      }
+      const store = await tournamentStore();
+      await store.promoteAvailableEventMatchQueue(req.params.eventId, session.user.id);
+      const assignment = await store.allocateEventMatchTable(session.user.id, req.params.eventId, body);
+      if (assignment.status === "queued") return res.status(202).json({ queueItem: assignment });
+      return res.status(assignment.reused ? 200 : 201).json({ assignment });
+    } catch (error) { return next(error); }
+  });
+
+  app.post("/api/tournaments/:eventId/table-assignments/:assignmentId/move", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to move an event table assignment." });
+      const body = asRecord(req.body);
+      if (Object.keys(body).some((key) => !["venueId", "venueTableId", "reason"].includes(key))) {
+        return res.status(400).json({ error: "Only a verified event venue, active table and reason can be submitted." });
+      }
+      const assignment = await (await tournamentStore()).moveEventTable(
+        session.user.id, req.params.eventId, req.params.assignmentId, body
+      );
+      try { await (await tournamentStore()).promoteAvailableEventMatchQueue(req.params.eventId, session.user.id); }
+      catch { console.error("[BREAK DISH event queue] Promotion after table relocation deferred; the queue remains available to an authorised event manager."); }
+      return res.status(assignment.reused ? 200 : 201).json({ assignment });
+    } catch (error) { return next(error); }
+  });
+
+  app.delete("/api/tournaments/:eventId/table-assignments/:assignmentId", matchMutationLimiter, async (req, res, next) => {
+    try {
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to release a table assignment." });
+      const assignment = await (await tournamentStore()).releaseEventTable(session.user.id, req.params.eventId, req.params.assignmentId, asRecord(req.body).reason);
+      try { await (await tournamentStore()).promoteAvailableEventMatchQueue(req.params.eventId, session.user.id); }
+      catch { console.error("[BREAK DISH event queue] Promotion after table release deferred; the queue remains available to an authorised event manager."); }
+      return res.json({ assignment });
+    } catch (error) { return next(error); }
   });
 
   app.get("/api/leagues/:leagueId/match-format", async (req, res, next) => {
@@ -1005,6 +2203,10 @@ function createApp({
       const result = await (await matchStore()).getMatch(req.params.matchId, session?.user.id || null);
       if (!result) return res.status(404).json({ error: "This match could not be found." });
       res.set("Cache-Control", "no-store, max-age=0");
+      if (result.permissions?.canViewDetails !== true) {
+        if (isPublicCompetitiveMatch(result.match)) return res.json(publicMatchDetail(result));
+        return res.status(404).json({ error: "This match could not be found." });
+      }
       return res.json({ ...result, serverTime: new Date().toISOString() });
     } catch (error) {
       return next(error);
@@ -1029,6 +2231,22 @@ function createApp({
       const players = await (await matchStore()).eligiblePlayers(req.params.matchId, req.query.side, session.user.id);
       return res.json({ players });
     } catch (error) { return next(error); }
+  });
+
+  app.put("/api/matches/:matchId/guest-opponent", matchMutationLimiter, async (req, res, next) => {
+    try {
+      if (!isUuid(req.params.matchId)) return res.status(400).json({ error: "Enter a valid match ID." });
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in to correct this private guest match." });
+      const body = asRecord(req.body);
+      if (Object.keys(body).some((key) => !["displayName", "reason"].includes(key))) {
+        return res.status(400).json({ error: "Only the guest display name and correction reason can be changed." });
+      }
+      const match = await (await matchStore()).updateGuestOpponentName(req.params.matchId, session.user.id, body);
+      return res.json(match);
+    } catch (error) {
+      return next(error);
+    }
   });
 
   app.put("/api/matches/:matchId/frames/:frameNumber/players", matchMutationLimiter, async (req, res, next) => {
@@ -1123,12 +2341,32 @@ function createApp({
     } catch (error) { return next(error); }
   });
 
+  app.post("/api/matches/:matchId/standings-decision", matchMutationLimiter, async (req, res, next) => {
+    try {
+      if (!isUuid(req.params.matchId)) return res.status(400).json({ error: "Enter a valid match ID." });
+      const session = await matchSession(req);
+      if (!session) return res.status(401).json({ error: "Sign in as the authorised league administrator to record a result decision." });
+      const decision = await (await getStandingsStore()).recordResultDecision(
+        req.params.matchId, session.user.id, asRecord(req.body)
+      );
+      return res.status(201).json({ decision });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.post("/api/matches/:matchId/finalize", matchMutationLimiter, async (req, res, next) => {
     try {
       if (!isUuid(req.params.matchId)) return res.status(400).json({ error: "Enter a valid match ID." });
       const session = await matchSession(req);
       if (!session) return res.status(401).json({ error: "Sign in to finalize this result." });
       const match = await (await matchStore()).finalizeMatch(req.params.matchId, session.user.id);
+      if (match.tournamentEventId) {
+        try { await (await tournamentStore()).promoteAvailableEventMatchQueue(match.tournamentEventId, session.user.id); }
+        catch {
+          console.error("[BREAK DISH event queue] Automatic promotion deferred; queue remains available to an authorised event manager.");
+        }
+      }
       return res.json(match);
     } catch (error) { return next(error); }
   });
@@ -1174,7 +2412,16 @@ function createApp({
     }
   });
 
-  app.use((error, _req, res, _next) => {
+  app.use((error, req, res, _next) => {
+    if (error instanceof StandingsConfigurationError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof SuperAdminReadInputError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof SuperAdminPlayerProfileError) {
+      return res.status(error.status).json({ error: error.message });
+    }
     if (error instanceof LeagueStoreError || error instanceof PlatformRoleError) {
       return res.status(error.status).json({ error: error.message });
     }
@@ -1185,7 +2432,11 @@ function createApp({
       return res.status(400).json({ error: "The submitted data could not be read." });
     }
 
-    console.error("BREAK DISH API request failed.");
+    const guardedSignupCategory = getGuardedSuperAdminSignupFailureCategory(req, error, {
+      enabled: guardedSignupEnabled
+    });
+    if (guardedSignupCategory) sendGuardedSignupDiagnostic(req, guardedSignupCategory);
+    else console.error("BREAK DISH API request failed.");
     return res.status(503).json({ error: "The service is temporarily unavailable. Please try again shortly." });
   });
 
@@ -1196,9 +2447,18 @@ let app = createApp();
 
 async function start(options = {}) {
   emailSender = Object.hasOwn(options, "emailSender") ? options.emailSender : createConfiguredEmailSender();
-  const { getAuthInstance, getProfileStore, getLeagueStore, getCompetitionStore, getMatchStore, getPlatformRoleStore } = options;
-  app = createApp({ getAuthInstance, getProfileStore, getLeagueStore, getCompetitionStore, getMatchStore, getPlatformRoleStore });
-  server = app.listen(port, "0.0.0.0", () => {
+  const {
+    listenHost = "0.0.0.0",
+    getAuthInstance, getProfileStore, getLeagueStore, getCompetitionStore,
+    getMatchStore, getPracticeInvitationStore, getPlatformRoleStore,
+    getSuperAdminReadStore, getStandingsStore, getTournamentStore,
+    enableSuperAdminProfileBrowserAcceptance = false,
+    enableGuardedRegistrationIntegration = false
+  } = options;
+  app = createApp({ getAuthInstance, getProfileStore, getLeagueStore, getCompetitionStore, getMatchStore,
+    getPracticeInvitationStore, getPlatformRoleStore, getSuperAdminReadStore, getStandingsStore, getTournamentStore,
+    enableSuperAdminProfileBrowserAcceptance, enableGuardedRegistrationIntegration });
+  server = app.listen(port, listenHost, () => {
     console.log(`BREAK DISH API listening on port ${server.address().port}`);
   });
   await new Promise((resolve, reject) => {
@@ -1220,11 +2480,22 @@ async function shutDown() {
     await closeAuthDatabase?.();
     authModulePromise = undefined;
   }
+  if (superAdminProfileDatabasePromise) {
+    const profileDatabase = await superAdminProfileDatabasePromise.catch(() => null);
+    await profileDatabase?.end?.();
+    superAdminProfileDatabasePromise = undefined;
+  }
   profileStorePromise = undefined;
+  standingsStorePromise = undefined;
+  statisticsStorePromise = undefined;
   leagueStorePromise = undefined;
   competitionStorePromise = undefined;
   matchStorePromise = undefined;
+  practiceInvitationStorePromise = undefined;
   platformRoleStorePromise = undefined;
+  superAdminReadStorePromise = undefined;
+  superAdminPlayerProfileStorePromise = undefined;
+  tournamentStorePromise = undefined;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -1245,6 +2516,10 @@ export { app, createApp, start, shutDown };
 
 function isUuid(value) {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function isStandingsType(value) {
+  return ["team_league", "singles_league", "doubles_league"].includes(value);
 }
 
 function isValidAccountId(value) {

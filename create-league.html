@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#100e11">
-  <meta name="description" content="Practical starting points for organising an English pool league with BREAK DISH.">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Create a BREAK DISH league and manage your existing leagues.">
   <meta name="breakdish-api-url" content="https://api.break-dish.com">
   <title>Create a League | BREAK DISH</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,59 +12,175 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
+  <link rel="stylesheet" href="site-theme.css">
 </head>
-<body>
+<body class="create-league-page">
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="site-header legal-header">
-    <a class="brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a>
+  <header class="site-header legal-header design5-header">
+    <a class="brand design5-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt=""><span class="design5-wordmark"><strong>BREAK <b>DISH</b></strong><small>HOME OF POOL</small></span></a>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation">
+      <a href="index.html#home">Home</a>
+      <a href="events.html">Tournaments</a>
+      <details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html" aria-current="page">Create League</a><a href="join-league.html">Join League</a><a href="standings.html">League Tables</a></div></details>
+      <details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details>
+      <a href="venue-finder.html">Venue Finder</a>
+      <a href="historic-results.html">Historic Results</a>
+      <a href="index.html#news">News</a>
+      <a href="index.html#players">Players</a>
+      <a href="admin.html" data-nav-admin hidden>Admin</a>
+      <div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div>
+    </nav>
     <div class="header-controls">
       <div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div>
       <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
     </div>
-    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="index.html#tables">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="index.html#fixtures">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
   </header>
-  <main id="main" class="guide-main">
-    <section class="guide-hero">
-      <div class="section-kicker">BREAK DISH / BUILD THE COMPETITION</div>
-      <h1>START A<br><em>LEAGUE.</em></h1>
-      <p>Create a public league listing, choose how players join and manage membership requests from one place.</p>
-      <div class="hero-actions"><a class="button button-gold" href="#create-league-form">Create a league <span aria-hidden="true">↗</span></a><a class="button button-quiet" href="join-league.html#league-directory">Browse leagues <span aria-hidden="true">→</span></a></div>
-    </section>
-    <section class="league-workspace" aria-labelledby="create-league-title">
-      <div class="section-heading"><div><div class="section-kicker">BUILD YOUR COMPETITION</div><h2 id="create-league-title">CREATE A<br><span>LEAGUE.</span></h2></div><p>League creation is available to signed-in players. The account that creates a league becomes its owner.</p></div>
-      <form class="contact-form league-form" id="create-league-form" data-league-create-form>
-        <div class="form-heading"><span>LEAGUE DETAILS</span><span class="demo-tag">OWNER CONTROLLED</span></div>
-        <label for="league-name">League name</label>
-        <input id="league-name" name="name" type="text" maxlength="120" required placeholder="e.g. Thursday Pool League">
-        <label for="league-location">Town or area <span class="optional-label">OPTIONAL</span></label>
-        <input id="league-location" name="location" type="text" maxlength="160" placeholder="e.g. Manchester">
-        <label for="league-description">Description <span class="optional-label">OPTIONAL</span></label>
-        <textarea id="league-description" name="description" rows="4" maxlength="1000" placeholder="Tell players what this league is about"></textarea>
-        <label for="league-join-policy">How should players join?</label>
-        <select id="league-join-policy" name="joinPolicy" required>
-          <option value="approval" selected>Request to join — an owner or administrator approves requests</option>
-          <option value="open">Open joining — signed-in players join immediately</option>
-        </select>
-        <button class="button button-gold form-submit" type="submit">Create league <span aria-hidden="true">↗</span></button>
-        <p class="form-status" data-league-create-status role="status" aria-live="polite" aria-atomic="true">Sign in to create a league. The server will assign you as its owner.</p>
-      </form>
-    </section>
-    <section class="league-management" id="league-management" aria-labelledby="league-management-title" data-league-management>
-      <div class="section-heading"><div><div class="section-kicker">YOUR COMPETITIONS</div><h2 id="league-management-title">MANAGE<br><span>MEMBERS.</span></h2></div><p>Owners and administrators can review requests. Only the owner can assign or remove administrator access.</p></div>
-      <p class="form-status" data-management-status role="status" aria-live="polite" aria-atomic="true">Loading your leagues…</p>
-      <div class="managed-league-list" data-managed-leagues></div>
-    </section>
-    <section class="guide-content" aria-labelledby="create-steps-title">
-      <div class="section-heading"><div><div class="section-kicker">PLAN IT PROPERLY</div><h2>SET THE<br><span>GROUND RULES.</span></h2></div><p>Keep rules, venues and schedules clear before inviting players to take part.</p></div>
-      <ol class="guide-steps">
-        <li><span>01</span><div><h3>Choose the format and area</h3><p>Decide whether you are organising singles, doubles or team play, and identify the players and venues that could take part.</p></div></li>
-        <li><span>02</span><div><h3>Agree the details in advance</h3><p>Confirm rules, venue access, match schedule, organiser responsibilities, entry costs and any prizes with participants before publishing them.</p></div></li>
-        <li><span>03</span><div><h3>Keep information accurate</h3><p>Share fixtures, results and table positions only after the league organiser has verified them. Make sure players know who to contact with questions.</p></div></li>
+  <main id="main" class="league-create-main design5-main">
+    <div class="design5-page-wrap">
+      <a class="design5-back" href="join-league.html#league-directory"><span aria-hidden="true">←</span> Back to Leagues</a>
+      <header class="design5-title">
+        <h1 id="create-league-title">Create a League</h1>
+        <p>Set up your league, divisions and rules.</p>
+      </header>
+
+      <ol class="design5-progress" aria-label="League setup stages">
+        <li class="is-current" aria-current="step"><span>1</span><strong>Basic Details</strong></li>
+        <li><span>2</span><strong>Divisions</strong></li>
+        <li><span>3</span><strong>Rules &amp; Scoring</strong></li>
+        <li><span>4</span><strong>Venues &amp; Settings</strong></li>
+        <li><span>5</span><strong>Admins &amp; Review</strong></li>
       </ol>
-      <div class="notice-callout" role="note"><strong>Build the league structure</strong><p>After creating a league, open its seasons and teams page to create seasons, optional divisions and team rosters. Fixtures, results and scoring are not connected yet.</p></div>
-      <div class="guide-actions"><a class="text-link" href="index.html#contact">Contact BREAK DISH <span aria-hidden="true">↗</span></a><a class="text-link" href="join-league.html">Looking to play? Join a league <span aria-hidden="true">↗</span></a><a class="text-link" href="index.html#home">Back to home <span aria-hidden="true">↗</span></a></div>
-    </section>
+
+      <form class="design5-create-form" id="create-league-form" data-league-create-form>
+        <section class="design5-panel design5-details" aria-labelledby="league-details-heading">
+          <div class="design5-panel-heading"><span class="design5-panel-number">1</span><h2 id="league-details-heading">League Details</h2></div>
+          <div class="design5-details-content">
+            <div class="design5-logo-control">
+              <div class="design5-logo-placeholder" aria-hidden="true"><span>8</span></div>
+              <button type="button" class="design5-secondary-button" disabled>Upload League Logo</button>
+              <small>PNG, JPG or WEBP • Max 2MB<br>Upload unavailable during creation</small>
+            </div>
+            <div class="design5-details-fields">
+              <div class="design5-field">
+                <label for="league-name">League Name <span class="design5-required">*</span></label>
+                <input id="league-name" name="name" type="text" maxlength="120" pattern=".*\S.*" title="Enter a league name containing at least one non-space character." required placeholder="Enter your official league name" autocomplete="organization">
+                <small>Use the full and official name of your league.</small>
+              </div>
+              <div class="design5-field">
+                <label for="league-location">Region / Area <span class="design5-optional">OPTIONAL</span></label>
+                <input id="league-location" name="location" type="text" maxlength="160" placeholder="Enter the region or area">
+              </div>
+              <div class="design5-field">
+                <label for="league-short-name">Short Name <span class="design5-optional">OPTIONAL</span></label>
+                <input id="league-short-name" type="text" placeholder="Not available during creation" disabled aria-describedby="league-short-name-note">
+                <span class="visually-hidden" id="league-short-name-note">Short names are not saved by the current create API.</span>
+              </div>
+              <div class="design5-field">
+                <label for="league-description">Description <span class="design5-optional">OPTIONAL</span></label>
+                <textarea id="league-description" name="description" rows="2" maxlength="1000" placeholder="Describe your league"></textarea>
+                <small class="design5-character-count">Maximum 1,000 characters.</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="design5-panel" aria-labelledby="league-divisions-heading">
+          <div class="design5-panel-heading"><span class="design5-panel-number">2</span><h2 id="league-divisions-heading">Divisions</h2></div>
+          <div class="design5-panel-body design5-two-column">
+            <div class="design5-division-editor">
+              <p>Choose how many divisions your league will have and give each division a name.</p>
+              <div class="design5-division-count"><label for="league-division-count">Number of Divisions <span class="design5-required">*</span></label><select id="league-division-count" disabled aria-describedby="division-support-note"><option>Set up after creation</option></select><small id="division-support-note">Not saved during creation.</small></div>
+              <div class="design5-division-rows" aria-label="Division names unavailable during creation">
+                <label class="design5-division-row"><span aria-hidden="true">⠿</span><span class="visually-hidden">Division name</span><input type="text" placeholder="Division name — configure after creation" disabled><span aria-hidden="true">×</span></label>
+              </div>
+              <button class="design5-secondary-button" type="button" disabled>＋ Add Another Division</button>
+            </div>
+            <aside class="design5-info-card" aria-label="Shared division rules">
+              <h3>All divisions will use the same league rules</h3>
+              <ul>
+                <li>Same scoring structure</li>
+                <li>Same match format</li>
+                <li>Same points system</li>
+                <li>Same table layout</li>
+                <li>Promotion and relegation decided by league administrators</li>
+                <li>Division names can be changed before a season starts</li>
+              </ul>
+              <small>This setup summary is informational; it does not create divisions.</small>
+            </aside>
+          </div>
+        </section>
+
+        <section class="design5-panel" aria-labelledby="league-rules-heading">
+          <div class="design5-panel-heading"><span class="design5-panel-number">3</span><h2 id="league-rules-heading">Rules &amp; Scoring</h2></div>
+          <div class="design5-panel-body design5-two-column">
+            <div class="design5-control-grid">
+              <div class="design5-field"><label for="league-match-format">Match Format <span class="design5-required">*</span></label><select id="league-match-format" disabled><option>Set after creation</option></select></div>
+              <div class="design5-field"><label for="league-frames">Frames Per Match <span class="design5-required">*</span></label><input id="league-frames" type="text" value="Set after creation" disabled></div>
+              <div class="design5-field"><label for="league-points">Points System <span class="design5-required">*</span></label><select id="league-points" disabled><option>Set after creation</option></select></div>
+              <div class="design5-field"><label for="league-frame-selection">Frame Selection Method <span class="design5-required">*</span></label><select id="league-frame-selection" disabled><option>Set after creation</option></select></div>
+              <div class="design5-field"><label for="league-additional-points">Additional Points</label><select id="league-additional-points" disabled><option>Unavailable here</option></select></div>
+            </div>
+            <div class="design5-rule-toggles">
+              <label class="design5-toggle-row"><input type="checkbox" disabled><span>Blackball Shootout</span></label>
+              <div class="design5-field design5-shootout-field"><label for="league-shootout-frames">Shootout Frames</label><input id="league-shootout-frames" type="text" value="Unavailable in this setup" disabled></div>
+              <label class="design5-toggle-row"><input type="checkbox" disabled><span>Record Frame Difference</span></label>
+              <label class="design5-toggle-row"><input type="checkbox" disabled><span>Allow Player Transfers</span></label>
+              <p class="design5-unavailable-note">Unavailable controls are shown for layout only; they are not saved.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="design5-panel" aria-labelledby="league-venues-heading">
+          <div class="design5-panel-heading"><span class="design5-panel-number">4</span><h2 id="league-venues-heading">Venues &amp; Settings</h2></div>
+          <div class="design5-panel-body design5-two-column">
+            <div class="design5-subpanel">
+              <h3>Default Home Venues</h3>
+              <div class="design5-venue-row"><input type="search" placeholder="Venue search unavailable during creation" disabled><button class="design5-secondary-button" type="button" disabled>＋ Add Venue</button></div>
+            </div>
+            <div class="design5-subpanel">
+              <h3>General Settings</h3>
+              <label class="design5-toggle-row"><input type="checkbox" disabled><span>Require team approval</span></label>
+              <label class="design5-toggle-row"><input type="checkbox" disabled><span>Allow new team registrations</span></label>
+              <div class="design5-field design5-join-policy"><label for="league-join-policy">Open membership</label><select id="league-join-policy" name="joinPolicy" required aria-describedby="league-join-policy-note"><option value="approval" selected>Request approval</option><option value="open">Open joining</option></select><span class="visually-hidden" id="league-join-policy-note">This membership setting is saved when you create the league.</span></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="design5-panel" aria-labelledby="league-admins-heading">
+          <div class="design5-panel-heading"><span class="design5-panel-number">5</span><h2 id="league-admins-heading">Administrators &amp; Review</h2></div>
+          <div class="design5-panel-body design5-two-column">
+            <div class="design5-subpanel">
+              <h3>League Administrators</h3>
+              <div class="design5-venue-row"><input type="search" placeholder="Administrator setup after creation" disabled><button class="design5-secondary-button" type="button" disabled>＋ Add Administrator</button></div>
+              <small>You become owner. After creation, the owner can grant administrator access to an existing active member; new invitations are unavailable.</small>
+            </div>
+            <aside class="design5-review-card" aria-labelledby="league-review-heading">
+              <h3 id="league-review-heading">Review</h3>
+              <ul>
+                <li><span>Included</span> Name, region and description</li>
+                <li><span>Included</span> Player join policy</li>
+                <li><span>After creation</span> Divisions and supported league settings</li>
+                <li><span>Not saved here</span> Short name, scoring, logo, venues, team settings or adding administrators</li>
+              </ul>
+              <p>Only the supported league details and join policy are sent when you create the league. After creation, existing management pages can configure supported settings and assign administrators to existing active members; new administrator invitations are not available.</p>
+            </aside>
+          </div>
+          <div class="design5-form-actions">
+            <a class="design5-cancel" href="my-leagues.html">Cancel</a>
+            <button class="button button-gold" type="submit">Create League <span aria-hidden="true">→</span></button>
+          </div>
+          <p class="form-status design5-create-status" data-league-create-status role="status" aria-live="polite" aria-atomic="true">League creation requires a signed-in account. The server assigns the creator as the active owner.</p>
+          <a class="button button-quiet design5-setup-link" data-league-setup-link hidden></a>
+        </section>
+      </form>
+
+      <section class="design5-management" id="league-management" aria-labelledby="league-management-title" data-league-management>
+        <header><div><p>LEAGUE ADMINISTRATION</p><h2 id="league-management-title">Your Leagues</h2></div><p>Owners and administrators can review requests. Only the owner can assign or remove administrator access.</p></header>
+        <p class="form-status" data-management-status role="status" aria-live="polite" aria-atomic="true">Loading your leagues…</p>
+        <div class="managed-league-list" data-managed-leagues></div>
+      </section>
+    </div>
   </main>
-  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="index.html#fixtures">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#tables">League Tables</a><a href="join-league.html">Join a League</a><a href="login.html">Log In</a><a href="signup.html">Sign Up</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="match.html?status=scheduled">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="standings.html">League Tables</a><a href="join-league.html">Join a League</a><a href="login.html">Log In</a><a href="signup.html">Sign Up</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
 </body>
 </html>

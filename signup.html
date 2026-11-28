@@ -3,49 +3,167 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#100e11">
+  <meta name="theme-color" content="#07101d">
   <meta name="description" content="Create a BREAK DISH player account.">
   <meta name="breakdish-api-url" content="https://api.break-dish.com">
-  <title>Sign Up | BREAK DISH</title>
+  <title>Create Your Player Account | BREAK DISH</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
+  <link rel="stylesheet" href="site-theme.css">
 </head>
-<body>
+<body class="design12-signup-page">
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="site-header legal-header">
-    <a class="brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a>
-    <div class="header-controls">
-      <div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html" aria-current="page">Sign Up</a></div>
+  <header class="site-header legal-header design12-header">
+    <a class="design12-brand" href="index.html#home" aria-label="BREAK DISH, Home of Pool">
+      <img src="assets/break-dish-pool-league-emblem.png" alt="" width="48" height="48">
+      <span class="design12-brand-words"><strong>BREAK <b>DISH</b></strong><small>HOME OF POOL</small></span>
+    </a>
+    <nav id="primary-nav" class="primary-nav design12-primary-nav" aria-label="Main navigation">
+      <a href="index.html#home">Home</a>
+      <a href="join-league.html#league-directory">Leagues</a>
+      <a href="events.html">Tournaments</a>
+      <a href="live-matches.html">Match Centre</a>
+      <a href="standings.html">Rankings</a>
+      <a href="index.html#news">News</a>
+      <a href="index.html#players">Players</a>
+      <a href="terms.html">Rules</a>
+    </nav>
+    <div class="header-controls design12-header-controls">
+      <span class="design12-search-mark" aria-hidden="true">⌕</span>
+      <div class="header-account-actions design12-account-actions" role="group" aria-label="Account access">
+        <a class="header-login" href="login.html">Log In</a>
+        <a class="header-signup" href="signup.html" aria-current="page">Sign Up</a>
+      </div>
       <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
     </div>
-    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="admin.html" data-nav-admin hidden>Admin</a><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">My Leagues <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="my-leagues.html">My Leagues</a><a href="create-league.html">Create League</a><a href="join-league.html">Join League</a><a href="index.html#tables">League Tables</a></div></details><details class="nav-dropdown" data-nav-dropdown><summary aria-expanded="false">Match Centre <span aria-hidden="true">▾</span></summary><div class="nav-dropdown-menu"><a href="live-matches.html">Live Matches</a><a href="match.html?status=completed" data-nav-previous-matches>Previous Matches</a></div></details><a href="join-league.html#league-directory">Leagues</a><a href="index.html#fixtures">Fixtures</a><a href="historic-results.html">Historic Results</a><a href="index.html#players">Teams &amp; Players</a><a href="index.html#news">News</a><div class="nav-account-section" data-nav-account-section hidden><a href="account.html" data-nav-mobile-account>My Account</a></div></nav>
   </header>
-  <main id="main" class="member-section">
-    <div class="member-copy">
-      <div class="section-kicker">BREAK DISH / JOIN THE COMMUNITY</div>
-      <h1>MAKE YOUR<br><em>MOVE.</em></h1>
-      <p>Create your player account to set up your profile and take part as BREAK DISH league features become available.</p>
-      <a class="text-link" href="index.html#home">Return to the homepage <span aria-hidden="true">↗</span></a>
-    </div>
-    <form class="member-form contact-form" method="post" data-auth-form="signup">
-      <div class="form-heading"><span>CREATE AN ACCOUNT</span><span class="demo-tag">PLAYER ACCOUNT</span></div>
-      <label for="signup-name">Your name</label>
-      <input id="signup-name" name="name" autocomplete="name" maxlength="100" required placeholder="Name">
-      <label for="signup-email">Email address</label>
-      <input id="signup-email" name="email" type="email" autocomplete="email" maxlength="254" required placeholder="you@example.com">
-      <label for="signup-password">Password</label>
-      <input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="signup-password-help" required>
-      <span class="field-help" id="signup-password-help">Use at least 12 characters.</span>
-      <label for="signup-password-confirm">Confirm password</label>
-      <input id="signup-password-confirm" name="password-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
-      <button class="button button-gold form-submit" type="submit">Sign Up <span aria-hidden="true">↗</span></button>
-      <p class="form-status" role="status" aria-live="polite" aria-atomic="true">Your details are sent securely to BREAK DISH to create your account.</p>
-      <p class="member-switch">Already have an account? <a href="login.html">Log in</a></p>
-    </form>
+
+  <main id="main" class="design12-registration" aria-labelledby="signup-title">
+    <aside class="design12-preview-card" aria-labelledby="profile-preview-title">
+      <div class="design12-panel-heading">
+        <span class="design12-heading-icon" aria-hidden="true">◉</span>
+        <h2 id="profile-preview-title">Profile Preview</h2>
+        <small>Preview of your planned player profile; public profiles are not enabled yet.</small>
+      </div>
+      <div class="design12-preview-content">
+        <div class="design12-avatar-placeholder" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><circle cx="32" cy="22" r="12"></circle><path d="M10 57c2-13 10-20 22-20s20 7 22 20"></path></svg>
+        </div>
+        <h2 data-signup-profile-preview-name>Your profile starts here</h2>
+        <p>Your real name is used as your initial account name.</p>
+        <div class="design12-preview-separator"></div>
+        <div class="design12-preview-note">
+          <span aria-hidden="true">♟</span>
+          <p>After signing up, you can add the profile details currently supported by your account.</p>
+        </div>
+      </div>
+      <div class="design12-preview-ball" aria-hidden="true"><span>8</span></div>
+    </aside>
+
+    <section class="design12-form-card" aria-labelledby="signup-title">
+      <div class="design12-form-title">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="18" cy="13" r="9"></circle><path d="M2 42c1-10 6-16 16-16s15 6 16 16M39 17v20M29 27h20"></path></svg>
+        <div>
+          <h1 id="signup-title">Create Your <span>Player</span> Account</h1>
+          <p>Join the BREAK DISH community and start playing in leagues, tournaments and more.</p>
+        </div>
+      </div>
+
+      <form class="design12-signup-form contact-form" method="post" data-auth-form="signup">
+        <div class="design12-fields-grid">
+          <div class="design12-field">
+            <label for="signup-name">Full Name / Display Name <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap"><span aria-hidden="true">♙</span><input id="signup-name" name="name" autocomplete="name" maxlength="100" required placeholder="Enter your real name"></div>
+            <small>Enter your real name. It becomes your initial account and profile name.</small>
+          </div>
+          <div class="design12-field design12-unavailable-field" role="note" aria-label="Nickname is not collected during registration">
+            <label>Nickname <small>(Optional)</small></label>
+            <div class="design12-input-wrap design12-placeholder-control"><span aria-hidden="true">♟</span><span>Not collected during registration</span><b>Unavailable</b></div>
+            <small>Bracketed nicknames are not supported by the current account profile.</small>
+          </div>
+          <div class="design12-field">
+            <label for="signup-email">Email Address <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap"><span aria-hidden="true">✉</span><input id="signup-email" name="email" type="email" autocomplete="email" maxlength="254" required placeholder="you@example.com"></div>
+          </div>
+          <div class="design12-field design12-unavailable-field" role="note" aria-label="Telephone number is not collected during registration">
+            <label>Phone Number <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap design12-placeholder-control"><span aria-hidden="true">☎</span><span>Not collected in this release</span><b>Unavailable</b></div>
+          </div>
+          <div class="design12-field design12-unavailable-field" role="note" aria-label="Town is not collected during registration">
+            <label>Town <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap design12-placeholder-control"><span aria-hidden="true">⌖</span><span>Can be added later as profile location</span><b>Later</b></div>
+          </div>
+          <div class="design12-field design12-unavailable-field" role="note" aria-label="Club or practice venue is not collected during registration">
+            <label>Club / Practice Venue <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap design12-placeholder-control"><span aria-hidden="true">▦</span><span>Not a profile field yet</span><b>Unavailable</b></div>
+          </div>
+        </div>
+
+        <div class="design12-field design12-unavailable-field design12-dob-note" role="note" aria-label="Private date of birth is not collected">
+          <label>Private Date of Birth <span aria-hidden="true">*</span></label>
+          <div class="design12-input-wrap design12-placeholder-control"><span aria-hidden="true">▣</span><span>This private information is not collected or stored by the current registration service.</span><b>Unavailable</b></div>
+        </div>
+
+        <div class="design12-field design12-unavailable-field design12-biography-placeholder" role="note" aria-label="Biography is not collected during registration">
+          <span class="design12-field-label">Bio <small>(Optional)</small></span>
+          <div class="design12-input-wrap design12-placeholder-control"><span aria-hidden="true">▤</span><span>Available after email verification in My Account</span><b>After sign-in</b></div>
+          <small>Your biography is saved to your player profile only after you sign in.</small>
+        </div>
+
+        <div class="design12-fields-grid design12-password-grid">
+          <div class="design12-field">
+            <label for="signup-password">Password <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap"><span aria-hidden="true">♙</span><input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="signup-password-help" required placeholder="Create a secure password"></div>
+            <small id="signup-password-help">Use at least 12 characters.</small>
+          </div>
+          <div class="design12-field">
+            <label for="signup-password-confirm">Confirm Password <span aria-hidden="true">*</span></label>
+            <div class="design12-input-wrap"><span aria-hidden="true">♙</span><input id="signup-password-confirm" name="password-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required placeholder="Confirm your password"></div>
+          </div>
+        </div>
+
+        <div class="design12-photo-row">
+          <div class="design12-field design12-unavailable-field" role="note" aria-label="Player photo upload is not available">
+            <label>Player Photo <span aria-hidden="true">*</span></label>
+            <div class="design12-photo-unavailable"><span aria-hidden="true">⇧</span><strong>Photo upload is not available yet</strong><small>No image is uploaded or saved by this form.</small></div>
+          </div>
+          <div class="design12-photo-rules"><strong>Photo requirements</strong><ul><li>Use a clear, recognisable headshot of yourself.</li><li>Must show you, not another person.</li><li>No group photos or unrelated images.</li><li>Your face should be clearly visible.</li></ul></div>
+        </div>
+
+        <button class="button button-gold design12-create-button" type="submit">Create Account <span aria-hidden="true">→</span></button>
+        <p class="design12-verification-note">Email verification is required before a sign-in session is created. We will not sign you in until your email is verified.</p>
+        <p class="design12-privacy-note" role="note">Profile privacy plan: display name, supplied photo, competitive statistics, achievements, head-to-head and published competitive results will be public after the profile feature launches and existing data is reviewed. Biography and town will be public by default with privacy controls; home venue and Practice records stay private unless you choose to publish them. Practice will remain separate from competitive totals. Email, telephone, date of birth, residential address, personal contact, account and security information stay private. Public profiles are not enabled yet.</p>
+        <p class="form-status" role="status" aria-live="polite" aria-atomic="true">Your name and email are sent securely to create your account. Unsupported profile details are not collected here.</p>
+        <p class="member-switch">Already have an account? <a href="login.html" data-auth-switch>Log In</a></p>
+      </form>
+    </section>
+
+    <aside class="design12-rules-column" aria-label="Player requirements and account information">
+      <section class="design12-rules-card">
+        <div class="design12-panel-heading"><span class="design12-heading-icon" aria-hidden="true">⬟</span><h2>Player Rules &amp; Requirements</h2></div>
+        <div class="design12-rule-item"><span class="design12-rule-symbol" aria-hidden="true">▣</span><div><h3>Real Name</h3><p>The name entered here becomes your initial account and profile name. Separate real-name enforcement is not available yet.</p></div></div>
+        <div class="design12-rule-item"><span class="design12-rule-symbol" aria-hidden="true">♟</span><div><h3>Nickname (Optional)</h3><p>Nickname collection and bracketed display are planned, but are not collected or shown by this form.</p></div></div>
+        <div class="design12-rule-item"><span class="design12-rule-symbol" aria-hidden="true">◎</span><div><h3>Real Player Photo</h3><p>Use a clear, recognisable headshot. Secure player-photo upload is not available yet.</p></div></div>
+      </section>
+
+      <section class="design12-name-preview">
+        <div class="design12-panel-heading"><span class="design12-heading-icon" aria-hidden="true">◉</span><h2>Name Display Preview</h2></div>
+        <p>Your initial name will appear across the platform as:</p>
+        <div class="design12-name-preview-box"><span aria-hidden="true">♙</span><strong data-signup-name-display-preview>Your name will appear after registration</strong></div>
+      </section>
+
+      <section class="design12-information-card">
+        <div class="design12-info-heading"><span aria-hidden="true">i</span><h2>Why We Collect This Information</h2></div>
+        <p>Your account name and email support account creation and verification. The future profile visibility policy is explained above; unsupported fields are not collected by this form.</p>
+        <div class="design12-info-benefits"><div><span aria-hidden="true">♟</span><small>Recognise players</small></div><div><span aria-hidden="true">♜</span><small>Find leagues</small></div><div><span aria-hidden="true">▥</span><small>Build your game</small></div></div>
+        <a href="privacy.html">Read our Privacy Notice <span aria-hidden="true">→</span></a>
+      </section>
+    </aside>
   </main>
-  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="join-league.html">Join a League</a><a href="create-league.html">Create a League</a><a href="login.html">Log In</a><a href="signup.html">Sign Up</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+
+  <footer class="site-footer design12-signup-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home" aria-label="Break Dish Pool League home"><img class="brand-emblem" src="assets/break-dish-pool-league-emblem.png" alt="Break Dish Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="index.html#home">Home</a><a href="join-league.html">Join a League</a><a href="create-league.html">Create a League</a><a href="login.html">Log In</a><a href="signup.html">Sign Up</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
 </body>
 </html>

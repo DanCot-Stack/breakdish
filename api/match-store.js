@@ -1,13 +1,41 @@
 import { LeagueStoreError } from "./league-store.js";
 import { generateRoundRobin, roundRobinFixtureCount, scheduledAtForRound } from "./round-robin.js";
 import { assertFormatFrameBudget, normalizeRaceFormat } from "./race-format.js";
+import { validateGuestDisplayName } from "./guest-opponent-policy.js";
+import { resolveEventDrawEntry } from "./event-draw-progression.js";
+import { eventMatchAttestationText, eventMatchConfirmationMode, normalizeEventMatchSides } from "./event-match-identity-policy.mjs";
+import { preservesProgressionWinner, projectedFrameScoreWinner } from "./event-progression-correction.js";
 
 const MATCH_TYPES = new Set([
-  "team_league", "singles_league", "doubles_league", "tournament_flyer", "money_match", "practice"
+  "team_league", "singles_league", "doubles_league", "tournament_flyer", "money_match", "practice", "casual_singles"
 ]);
 const MATCH_STATUSES = new Set(["scheduled", "in_progress", "awaiting_confirmation", "disputed", "completed", "cancelled"]);
 const ROUND_ROBIN_TYPES = new Set(["team_league", "singles_league", "doubles_league"]);
 const MAX_ROUND_ROBIN_FIXTURES = 500;
+const MATCH_SCOREBOARD_PROJECTION = `sb.match_id, sb.match_type, sb.status, sb.league_id, sb.season_id,
+  sb.division_id, sb.home_team_id, sb.away_team_id, sb.tournament_event_id, sb.is_official,
+  sb.scheduled_at, sb.venue, sb.frames_total, sb.frames_completed, sb.frames_remaining,
+  sb.home_score, sb.away_score, sb.winner_side, sb.created_at, sb.started_at, sb.completed_at`;
+
+function eventGuestDatabaseEnabled() {
+  return process.env.NODE_ENV !== "production" &&
+    process.env.BREAKDISH_EVENT_GUEST_ENTRANTS_ENABLED === "true" &&
+    process.env.BREAKDISH_EVENT_GUEST_MATCH_ENGINE_ENABLED === "true";
+}
+
+function eventMatchViewerAccessSql(eventAlias, viewerPlaceholder, { includePrivateShadow = false } = {}) {
+  const creator = `${eventAlias}.created_by = ${viewerPlaceholder}`;
+  const participant = `EXISTS (SELECT 1 FROM match_participants event_participant
+    WHERE event_participant.match_id = sb.match_id AND event_participant.user_id = ${viewerPlaceholder})`;
+  const eventResultManager = `(public.breakdish_event_has_permission(${eventAlias}.id,${viewerPlaceholder},'manage_draw')
+    OR public.breakdish_event_has_permission(${eventAlias}.id,${viewerPlaceholder},'manage_disputes'))`;
+  if (!includePrivateShadow) return `${creator} OR ${participant} OR ${eventResultManager}`;
+  return `${creator}
+    OR (${eventAlias}.event_mode <> 'shadow_test' AND (${participant} OR ${eventResultManager}))
+    OR (${eventAlias}.event_mode = 'shadow_test' AND (
+      public.breakdish_event_has_permission(${eventAlias}.id,${viewerPlaceholder},'view_private') OR
+      public.breakdish_event_has_permission(${eventAlias}.id,${viewerPlaceholder},'manage_event'))) `;
+}
 
 function invalid(message) {
   throw new LeagueStoreError(400, message);
@@ -93,12 +121,23 @@ async function withReadOnlyTransaction(database, work) {
   }
 }
 
+async function requireSuperAdminForUnscopedEventAdmin(client, actorId, { lockAssignment = false } = {}) {
+  if (!actorId) throw new LeagueStoreError(403, "A Super Admin must authorize unscoped event administration.");
+  const result = await client.query(
+    `SELECT 1 FROM platform_roles
+     WHERE user_id = $1 AND role = 'super_admin'
+     LIMIT 1 ${lockAssignment ? "FOR SHARE" : ""}`,
+    [cleanAccountId(actorId, "account ID")]
+  );
+  if (!result.rows[0]) throw new LeagueStoreError(403, "A Super Admin must authorize unscoped event administration.");
+}
+
 async function requireMatch(client, matchId, lock = false) {
   const result = await client.query(
-    `SELECT m.*, fs.race_to, sb.frames_total, sb.frames_completed, sb.frames_remaining,
-       sb.home_score, sb.away_score, sb.winner_side
-     FROM matches m JOIN match_scoreboard sb ON sb.match_id = m.id
-     LEFT JOIN match_format_snapshots fs ON fs.match_id = m.id
+    `SELECT m.id, m.match_type, m.status, m.league_id, m.season_id,
+       m.home_team_id, m.away_team_id, m.tournament_event_id, m.is_official,
+       m.created_by, m.test_only, m.confirmation_mode, m.scheduled_at, m.started_at
+     FROM matches m
      WHERE m.id = $1 ${lock ? "FOR UPDATE OF m" : ""}`,
     [matchId]
   );
@@ -106,7 +145,9 @@ async function requireMatch(client, matchId, lock = false) {
   return result.rows[0];
 }
 
-async function canOperateMatch(client, match, actorId, allowedStatuses = ["scheduled", "in_progress"]) {
+async function canOperateMatch(client, match, actorId, allowedStatuses = ["scheduled", "in_progress"], {
+  lockEventPermission = false
+} = {}) {
   if (!actorId || !allowedStatuses.includes(match.status)) return false;
 
   if (match.match_type === "team_league") {
@@ -125,6 +166,28 @@ async function canOperateMatch(client, match, actorId, allowedStatuses = ["sched
   const result = await client.query(
     "SELECT 1 FROM match_participants WHERE match_id = $1 AND user_id = $2 LIMIT 1",
     [match.id, actorId]
+  );
+  if (result.rows[0]) return true;
+
+  // Flyer managers with current event result authority can operate the shared
+  // Match Engine scoreboard even when they are not entrants. The assignment
+  // row is locked by mutation callers so a revocation takes effect before the
+  // next scoring operation. Other match categories retain their existing
+  // participant/operator rules.
+  return match.match_type === "tournament_flyer" && Boolean(match.tournament_event_id)
+    ? await hasMatchOrganizerPermission(client, match, actorId, lockEventPermission)
+    : false;
+}
+
+async function hasEventResultPermission(client, eventId, actorId, permission, lock = false) {
+  if (!actorId || !["manage_draw", "manage_disputes"].includes(permission)) return false;
+  const result = await client.query(
+    `SELECT 1 FROM tournament_event_assignments assignment_row
+     WHERE assignment_row.event_id=$1 AND assignment_row.user_id=$2
+       AND assignment_row.revoked_at IS NULL
+       AND assignment_row.permissions -> $3 = 'true'::jsonb
+     ${lock ? "FOR SHARE OF assignment_row" : ""}`,
+    [eventId, actorId, permission]
   );
   return Boolean(result.rows[0]);
 }
@@ -145,7 +208,12 @@ async function hasMatchOrganizerPermission(client, match, actorId, lock = false)
       `SELECT 1 FROM tournament_events WHERE id = $1 AND created_by = $2 ${lock ? "FOR SHARE" : ""}`,
       [match.tournament_event_id, actorId]
     );
-    return Boolean(result.rows[0]);
+    if (result.rows[0]) return true;
+    // Draw managers need to run the saved event fixtures they are authorized
+    // to create; dispute managers need access to the result workflow. Both
+    // permissions remain scoped to this event and are rechecked on mutation.
+    return await hasEventResultPermission(client, match.tournament_event_id, actorId, "manage_draw", lock)
+      || await hasEventResultPermission(client, match.tournament_event_id, actorId, "manage_disputes", lock);
   }
   if (match.match_type === "money_match") {
     const result = await client.query(
@@ -168,8 +236,11 @@ async function canViewMatchAudit(client, match, actorId) {
   const authorized = await client.query(
     `SELECT 1 WHERE $2 = (SELECT created_by FROM matches WHERE id = $1)
      UNION SELECT 1 FROM match_participants WHERE match_id=$1 AND user_id=$2
-     UNION SELECT 1 FROM league_memberships WHERE league_id=$3 AND user_id=$2 AND status='active' AND role IN ('owner','administrator')`,
-    [match.id, actorId, match.league_id]
+     UNION SELECT 1 FROM league_memberships WHERE league_id=$3 AND user_id=$2 AND status='active' AND role IN ('owner','administrator')
+     UNION SELECT 1 FROM tournament_events event_row WHERE event_row.id=$4
+       AND (breakdish_event_has_permission(event_row.id,$2,'manage_draw') OR
+            breakdish_event_has_permission(event_row.id,$2,'manage_disputes'))`,
+    [match.id, actorId, match.league_id, match.tournament_event_id]
   );
   return Boolean(authorized.rows[0]);
 }
@@ -183,6 +254,18 @@ async function requireMatchFinalizer(client, match, actorId) {
 async function canConfirmForSide(client, match, actorId, side) {
   if (!actorId || ![1, 2].includes(Number(side))) return false;
   const sideNumber = Number(side);
+  if (match.confirmation_mode === "event_organizer_attestation") {
+    if (sideNumber !== 1 || !match.tournament_event_id) return false;
+    return await hasMatchOrganizerPermission(client, match, actorId);
+  }
+  if (match.confirmation_mode === "owner_attestation") {
+    if (sideNumber !== 1 || match.created_by !== actorId) return false;
+    const owner = await client.query(
+      "SELECT 1 FROM match_participants WHERE match_id = $1 AND side = 1 AND user_id = $2 LIMIT 1",
+      [match.id, actorId]
+    );
+    return Boolean(owner.rows[0]);
+  }
   if (match.match_type === "team_league") {
     const teamId = sideNumber === 1 ? match.home_team_id : match.away_team_id;
     const result = await client.query(
@@ -207,6 +290,25 @@ async function canConfirmForSide(client, match, actorId, side) {
 async function confirmationSideForActor(client, match, actorId, requestedSide, { strictRequestedSide = false } = {}) {
   if (!actorId) throw new LeagueStoreError(403, "Only an authorised match-side representative may change that confirmation.");
   let sideNumber = Number(requestedSide);
+  if (match.confirmation_mode === "event_organizer_attestation") {
+    if (!match.tournament_event_id || (requestedSide != null && sideNumber !== 1)
+      || !await hasMatchOrganizerPermission(client, match, actorId, true)) {
+      throw new LeagueStoreError(403, "Only an authorized organiser for this event can attest its result.");
+    }
+    return 1;
+  }
+  if (match.confirmation_mode === "owner_attestation") {
+    const owner = await client.query(
+      "SELECT 1 FROM match_participants WHERE match_id = $1 AND side = 1 AND user_id = $2 LIMIT 1",
+      [match.id, actorId]
+    );
+    if (match.created_by !== actorId || !owner.rows[0]
+      || (strictRequestedSide && requestedSide != null && sideNumber !== 1)
+      || (requestedSide != null && sideNumber !== 1)) {
+      throw new LeagueStoreError(403, "Only the registered match creator can attest a guest result.");
+    }
+    return 1;
+  }
   if (match.match_type === "team_league") {
     const roles = await client.query(
       `SELECT tm.team_id FROM team_memberships tm
@@ -258,8 +360,11 @@ async function hasConfirmedForOtherSide(client, matchId, actorId, side) {
 }
 
 async function requireMatchOperator(client, match, actorId, allowedStatuses) {
-  if (!await canOperateMatch(client, match, actorId, allowedStatuses)) {
-    throw new LeagueStoreError(403, "Only a registered player on one of this match's competing sides can operate its scoreboard.");
+  if (!await canOperateMatch(client, match, actorId, allowedStatuses, { lockEventPermission: true })) {
+    const message = match.match_type === "tournament_flyer"
+      ? "Only a recorded match player or currently authorized event result manager can operate this scoreboard."
+      : "Only a registered player on one of this match's competing sides can operate its scoreboard.";
+    throw new LeagueStoreError(403, message);
   }
 }
 
@@ -615,13 +720,38 @@ async function assertFixtureSeasonEditable(client, match) {
   }
 }
 
-async function requireCompletedMatchAmendment(client, match, actorId) {
+async function requireCompletedMatchAmendment(client, match, actorId, {
+  allowSameWinnerLinkedFixtureCorrection = false
+} = {}) {
   if (!new Set(["completed", "disputed"]).has(match.status)) return false;
+  let dependentFixtures = [];
   if (match.league_id) {
     await requireLeagueManager(client, match.league_id, actorId);
   } else if (match.tournament_event_id) {
     const result = await client.query("SELECT created_by FROM tournament_events WHERE id = $1", [match.tournament_event_id]);
-    if (result.rows[0]?.created_by !== actorId) throw new LeagueStoreError(403, "Only the tournament organiser can amend this match.");
+    if (result.rows[0]?.created_by !== actorId &&
+        !await hasEventResultPermission(client, match.tournament_event_id, actorId, "manage_disputes", true)) {
+      throw new LeagueStoreError(403, "Only the event owner or an authorized event dispute manager can amend this match.");
+    }
+    const dependentMatches = await client.query(
+      `SELECT dependent_fixture.id, dependent_fixture.match_id
+         FROM tournament_event_draw_fixtures source_fixture
+         JOIN tournament_event_draw_fixtures dependent_fixture
+           ON dependent_fixture.draw_id=source_fixture.draw_id
+          AND (dependent_fixture.side_one_source_fixture_id=source_fixture.id OR
+               dependent_fixture.side_two_source_fixture_id=source_fixture.id)
+        WHERE source_fixture.match_id=$1
+        ORDER BY dependent_fixture.id
+        FOR UPDATE OF dependent_fixture`,
+      [match.id]
+    );
+    dependentFixtures = dependentMatches.rows.map((row) => ({
+      id: row.id,
+      matchId: row.match_id ?? null
+    }));
+    if (dependentFixtures.some((fixture) => fixture.matchId) && !allowSameWinnerLinkedFixtureCorrection) {
+      throw new LeagueStoreError(409, "This confirmed event result already feeds a saved later match. This change is blocked until the downstream progression can be reconciled safely.");
+    }
   } else if (match.match_type === "money_match") {
     const result = await client.query("SELECT appointed_admin_id FROM money_match_terms WHERE match_id = $1", [match.id]);
     if (result.rows[0]?.appointed_admin_id !== actorId) throw new LeagueStoreError(403, "Only the appointed Match Admin can amend this match.");
@@ -634,7 +764,22 @@ async function requireCompletedMatchAmendment(client, match, actorId) {
   }
   await client.query("SELECT set_config('breakdish.allow_admin_amendment', 'on', true)");
   await client.query("SELECT set_config('breakdish.audit_action', 'admin_amendment', true)");
-  return true;
+  return allowSameWinnerLinkedFixtureCorrection
+    ? { authorized: true, dependentFixtures }
+    : true;
+}
+
+function eventSinglesRaceFormat(rulesSnapshot) {
+  let rules = rulesSnapshot;
+  if (typeof rules === "string") {
+    try { rules = JSON.parse(rules); } catch { rules = null; }
+  }
+  const raceTo = rules && typeof rules === "object" && !Array.isArray(rules)
+    ? Number(rules.raceTo) : NaN;
+  if (!Number.isInteger(raceTo) || raceTo < 1 || raceTo > 250) {
+    throw new LeagueStoreError(409, "Save a valid Singles Race-to-Frames target in the event rules before linking a fixture match.");
+  }
+  return { raceTo, framePattern: [{ type: "singles" }] };
 }
 
 function toMatch(row) {
@@ -643,6 +788,15 @@ function toMatch(row) {
     type: row.match_type,
     status: row.status,
     isOfficial: row.is_official,
+    confirmationMode: row.confirmation_mode || "both_sides",
+    attestationText: eventMatchAttestationText(row.confirmation_mode || "both_sides"),
+    ownerAttestationText: row.confirmation_mode === "owner_attestation"
+      ? "Attested by the registered player; guest not independently confirmed."
+      : null,
+    guestOpponent: row.guest_opponent_name ? {
+      displayName: row.guest_opponent_name,
+      recordedAt: row.guest_recorded_at ?? null
+    } : null,
     testOnly: row.test_only === true,
     leagueId: row.league_id,
     seasonId: row.season_id,
@@ -657,6 +811,11 @@ function toMatch(row) {
     divisionName: row.division_name ?? null,
     tournamentEventId: row.tournament_event_id,
     tournamentName: row.tournament_name ?? null,
+    tournamentEventStatus: row.tournament_event_status ?? null,
+    ...(row.event_rules_snapshot?.ruleset && typeof row.event_rules_snapshot.ruleset.id === "string" &&
+      typeof row.event_rules_snapshot.ruleset.version === "string"
+      ? { eventRuleset: { id: row.event_rules_snapshot.ruleset.id, version: row.event_rules_snapshot.ruleset.version } }
+      : {}),
     roundNumber: row.round_number == null ? null : Number(row.round_number),
     raceTo: row.race_to == null ? null : Number(row.race_to),
     scheduledAt: row.scheduled_at,
@@ -679,10 +838,37 @@ function toMatch(row) {
 }
 
 async function matchWithDetails(client, matchId, viewerId = null) {
+  const eventGuestEnabled = eventGuestDatabaseEnabled();
+  const eventSideJoin = eventGuestEnabled ? `
+     LEFT JOIN LATERAL (
+       SELECT string_agg(coalesce(entry_row.guest_display_name,profile_row.display_name,user_row.name,entry_row.entry_label), ' / ' ORDER BY side_row.side) FILTER (WHERE side_row.side=1) AS side_one_name,
+              string_agg(coalesce(entry_row.guest_display_name,profile_row.display_name,user_row.name,entry_row.entry_label), ' / ' ORDER BY side_row.side) FILTER (WHERE side_row.side=2) AS side_two_name
+         FROM match_event_entry_sides side_row
+         JOIN competition_entries entry_row ON entry_row.id=side_row.entry_id
+         LEFT JOIN LATERAL (SELECT user_id FROM competition_entry_participants WHERE entry_id=entry_row.id ORDER BY user_id LIMIT 1) entry_player ON true
+         LEFT JOIN "user" user_row ON user_row.id=entry_player.user_id
+         LEFT JOIN player_profiles profile_row ON profile_row.user_id=entry_player.user_id
+        WHERE side_row.match_id=sb.match_id
+     ) event_sides ON true` : "";
+  const eventSideOneName = eventGuestEnabled ? "event_sides.side_one_name" : "NULL::text";
+  const eventSideTwoName = eventGuestEnabled ? "event_sides.side_two_name" : "NULL::text";
+  const eventSideFrameProjection = eventGuestEnabled
+    ? `fp.event_entry_id AS "eventEntryId", event_entry.guest_display_name AS "eventGuestName",`
+    : "NULL::uuid AS \"eventEntryId\", NULL::text AS \"eventGuestName\",";
+  const eventSideFrameJoin = eventGuestEnabled
+    ? "LEFT JOIN competition_entries event_entry ON event_entry.id=fp.event_entry_id"
+    : "";
+  const eventGuestPlayerName = eventGuestEnabled ? "event_entry.guest_display_name" : "NULL::text";
+  const isEventGuestPlayer = eventGuestEnabled
+    ? "fp.guest_participant_id IS NOT NULL OR event_entry.guest_display_name IS NOT NULL"
+    : "fp.guest_participant_id IS NOT NULL";
   const matchResult = await client.query(
-    `SELECT sb.*, m.round_number AS round_number, fs.race_to, l.name AS league_name, d.name AS division_name, ht.name AS home_team_name,
-       at.name AS away_team_name, te.name AS tournament_name,
-       hp.display_names AS home_side_name, ap.display_names AS away_side_name
+    `SELECT ${MATCH_SCOREBOARD_PROJECTION}, m.round_number AS round_number, m.confirmation_mode, fs.race_to, l.name AS league_name, d.name AS division_name, ht.name AS home_team_name,
+       at.name AS away_team_name, te.name AS tournament_name, te.status AS tournament_event_status,
+       te.rules_snapshot AS event_rules_snapshot,
+       coalesce(hp.display_names,${eventSideOneName}) AS home_side_name,
+       coalesce(ap.display_names,guest.display_name,${eventSideTwoName}) AS away_side_name,
+       guest.display_name AS guest_opponent_name, guest.recorded_at AS guest_recorded_at
      FROM match_scoreboard sb
      JOIN matches m ON m.id = sb.match_id
      LEFT JOIN match_format_snapshots fs ON fs.match_id = sb.match_id
@@ -707,33 +893,73 @@ async function matchWithDetails(client, matchId, viewerId = null) {
        LEFT JOIN player_profiles pp ON pp.user_id = mp.user_id
        WHERE mp.match_id = sb.match_id AND mp.side = 2
      ) ap ON true
+     LEFT JOIN match_guest_participants guest ON guest.match_id = sb.match_id
+     ${eventSideJoin}
      WHERE sb.match_id = $1`,
     [matchId]
   );
   if (!matchResult.rows[0]) return null;
   const match = toMatch(matchResult.rows[0]);
+  if (match.type === "money_match") {
+    const wager = await client.query(
+      "SELECT wager_amount::text AS wager_amount FROM money_match_terms WHERE match_id = $1",
+      [matchId]
+    );
+    match.wagerAmount = wager.rows[0]?.wager_amount ?? null;
+  }
   const canViewUpcomingSelections = match.status === "in_progress" && viewerId
     ? await canOperateMatch(client, matchResult.rows[0], viewerId, ["in_progress"])
     : false;
   const frameResult = await client.query(
     `SELECT f.match_id, f.frame_number, sf.frame_type, f.status, f.outcome_type,
        f.winner_side, f.forfeiting_side, f.completed_by, f.completed_at,
+       CASE
+         WHEN f.status = 'completed' AND f.frame_number = 1
+           AND m.started_at IS NOT NULL AND f.completed_at >= m.started_at
+           THEN extract(epoch FROM (f.completed_at - m.started_at)) * 1000
+         WHEN f.status = 'completed' AND f.frame_number > 1
+           AND previous_frame.status = 'completed'
+           AND previous_frame.completed_at IS NOT NULL
+           AND f.completed_at >= previous_frame.completed_at
+           THEN extract(epoch FROM (f.completed_at - previous_frame.completed_at)) * 1000
+         ELSE NULL
+       END AS duration_milliseconds,
+       CASE
+         WHEN f.status <> 'completed' THEN 'pending'
+         WHEN f.frame_number = 1 AND m.started_at IS NOT NULL AND f.completed_at >= m.started_at THEN 'recorded'
+         WHEN f.frame_number > 1 AND previous_frame.status = 'completed'
+           AND previous_frame.completed_at IS NOT NULL AND f.completed_at >= previous_frame.completed_at THEN 'recorded'
+         ELSE 'unavailable'
+       END AS timing_status,
        coalesce(jsonb_agg(jsonb_build_object(
          'side', fp.side, 'slot', fp.slot_number, 'userId', fp.user_id,
-         'name', coalesce(pp.display_name, u.name), 'isBye', fp.is_bye
+         'guestId', fp.guest_participant_id,
+         ${eventSideFrameProjection}
+         'name', coalesce(pp.display_name, u.name, guest_player.display_name, ${eventGuestPlayerName}),
+         'isGuest', ${isEventGuestPlayer}, 'isBye', fp.is_bye
        ) ORDER BY fp.side, fp.slot_number) FILTER (WHERE fp.match_id IS NOT NULL), '[]'::jsonb) AS players,
        jsonb_agg(DISTINCT jsonb_build_object('type', e.event_type, 'userId', e.user_id))
          FILTER (WHERE e.id IS NOT NULL) AS frame_events
      FROM match_frames f
+     JOIN matches m ON m.id = f.match_id
      JOIN match_format_snapshots s ON s.match_id = f.match_id AND s.id = f.snapshot_id
      JOIN match_format_snapshot_frames sf ON sf.snapshot_id = s.id AND sf.frame_number = f.frame_number
+     LEFT JOIN LATERAL (
+       SELECT prior.status, prior.completed_at
+       FROM match_frames prior
+       WHERE prior.match_id = f.match_id AND prior.frame_number = f.frame_number - 1
+     ) previous_frame ON true
      LEFT JOIN match_frame_players fp ON fp.match_id = f.match_id AND fp.frame_number = f.frame_number
      LEFT JOIN "user" u ON u.id = fp.user_id
      LEFT JOIN player_profiles pp ON pp.user_id = fp.user_id
+     LEFT JOIN match_guest_participants guest_player
+       ON guest_player.id = fp.guest_participant_id AND guest_player.match_id = fp.match_id
+     ${eventSideFrameJoin}
      LEFT JOIN match_frame_events e ON e.match_id = f.match_id AND e.frame_number = f.frame_number
      WHERE f.match_id = $1
      GROUP BY f.match_id, f.frame_number, sf.frame_type, f.status, f.outcome_type,
-       f.winner_side, f.forfeiting_side, f.completed_by, f.completed_at
+       f.winner_side, f.forfeiting_side, f.completed_by, f.completed_at,
+       m.started_at, previous_frame.status, previous_frame.completed_at
      ORDER BY f.frame_number`,
     [matchId]
   );
@@ -766,6 +992,8 @@ async function matchWithDetails(client, matchId, viewerId = null) {
       winnerSide: frame.winner_side === null ? null : Number(frame.winner_side),
       forfeitingSide: frame.forfeiting_side === null ? null : Number(frame.forfeiting_side),
       completedAt: frame.completed_at,
+      durationMilliseconds: frame.duration_milliseconds == null ? null : Number(frame.duration_milliseconds),
+      timingStatus: frame.timing_status,
       playersVisible,
       players: playersVisible ? frame.players : [],
       event: playersVisible ? frame.frame_events?.[0] ?? null : null
@@ -807,7 +1035,24 @@ function rejectBestOf(details) {
   }
 }
 
-export function createMatchStore(database) {
+export function createMatchStore(database, options = {}) {
+  // The guarded disposable integration fixture opts into narrowly scoped
+  // SECURITY DEFINER correction functions when the API role has no direct
+  // DELETE privilege. Production callers retain the established path until a
+  // separately reviewed forward migration establishes that function contract.
+  const useScopedCorrectionFunctions = options.scopedCorrectionFunctions === true;
+  // Event guest lifecycle writes remain opt-in to a prepared isolated schema.
+  // The HTTP factory does not set this option until database and browser
+  // acceptance have passed, so the public route continues to fail closed.
+  const eventGuestMatchLifecycleEnabled = options.eventGuestMatchLifecycle === true
+    && process.env.BREAKDISH_EVENT_GUEST_ENTRANTS_ENABLED === "true"
+    && process.env.BREAKDISH_EVENT_GUEST_MATCH_ENGINE_ENABLED === "true";
+  // Candidate shared reservations stay unavailable unless an isolated
+  // non-production schema and its explicit opt-in are both present.
+  const sharedPhysicalTableReservationsEnabled = options.sharedPhysicalTableReservations === true
+    && process.env.NODE_ENV !== "production"
+    && process.env.BREAKDISH_SHARED_PHYSICAL_TABLE_RESERVATIONS_ENABLED === "true";
+  const shadowFlyerModeEnabled = options.shadowFlyerModeEnabled === true && process.env.NODE_ENV !== "production";
   return {
     async listHistoricResultLeagues() {
       return withReadOnlyTransaction(database, async (client) => {
@@ -856,6 +1101,7 @@ export function createMatchStore(database) {
 
     async listMatches(filters = {}, viewerId = null, options = {}) {
       const queryMatches = async (client) => {
+        const eventGuestEnabled = eventGuestDatabaseEnabled();
         const values = [];
         const clauses = [];
         for (const [key, value, column] of [
@@ -868,16 +1114,40 @@ export function createMatchStore(database) {
             clauses.push(`${column} = $${values.length}`);
           }
         }
+        let viewerPlaceholder = null;
         if (viewerId) {
           values.push(viewerId);
-          clauses.push(`(sb.match_type NOT IN ('practice', 'money_match') OR m.created_by = $${values.length} OR EXISTS (
-            SELECT 1 FROM match_participants mp WHERE mp.match_id = sb.match_id AND mp.user_id = $${values.length}
-          ) OR EXISTS (
-            SELECT 1 FROM money_match_terms mt WHERE mt.match_id = sb.match_id AND mt.appointed_admin_id = $${values.length}
-          ))`);
+          viewerPlaceholder = `$${values.length}`;
+          clauses.push(`(
+            (sb.match_type = 'casual_singles' AND m.created_by = ${viewerPlaceholder})
+            OR (sb.match_type = 'practice' AND (m.created_by = ${viewerPlaceholder} OR EXISTS (
+              SELECT 1 FROM match_participants mp WHERE mp.match_id = sb.match_id AND mp.user_id = ${viewerPlaceholder}
+            )))
+            OR (sb.match_type = 'money_match' AND (m.created_by = ${viewerPlaceholder} OR EXISTS (
+              SELECT 1 FROM match_participants mp WHERE mp.match_id = sb.match_id AND mp.user_id = ${viewerPlaceholder}
+            ) OR EXISTS (SELECT 1 FROM money_match_terms mt WHERE mt.match_id = sb.match_id AND mt.appointed_admin_id = ${viewerPlaceholder})))
+            OR sb.match_type NOT IN ('practice', 'money_match', 'casual_singles')
+          )`);
         } else {
-          clauses.push("sb.match_type NOT IN ('practice', 'money_match')");
+          clauses.push("sb.match_type NOT IN ('practice', 'money_match', 'casual_singles')");
         }
+        // Event matches remain private until an explicit publication state exists.
+        // Current scoped event result managers can also discover their event's
+        // private scoreboard; Shadow/Test visibility remains separately gated.
+        clauses.push(viewerId
+          ? `(sb.match_type <> 'tournament_flyer' OR EXISTS (
+               SELECT 1 FROM tournament_events event_visibility
+               WHERE event_visibility.id = sb.tournament_event_id
+                 AND (event_visibility.created_by = ${viewerPlaceholder}
+                   OR ${shadowFlyerModeEnabled ? "(event_visibility.event_mode<>'shadow_test' AND " : ""}EXISTS (SELECT 1 FROM match_participants event_participant
+                     WHERE event_participant.match_id = sb.match_id AND event_participant.user_id = ${viewerPlaceholder})${shadowFlyerModeEnabled ? ")" : ""}
+                   OR (${shadowFlyerModeEnabled ? "event_visibility.event_mode<>'shadow_test' AND " : ""}public.breakdish_event_has_permission(event_visibility.id,${viewerPlaceholder},'manage_draw'))
+                   OR (${shadowFlyerModeEnabled ? "event_visibility.event_mode<>'shadow_test' AND " : ""}public.breakdish_event_has_permission(event_visibility.id,${viewerPlaceholder},'manage_disputes'))
+                   ${shadowFlyerModeEnabled ? `OR (event_visibility.event_mode='shadow_test' AND (
+                     public.breakdish_event_has_permission(event_visibility.id,${viewerPlaceholder},'view_private') OR
+                     public.breakdish_event_has_permission(event_visibility.id,${viewerPlaceholder},'manage_event')))`:""}
+             ))`
+          : `sb.match_type <> 'tournament_flyer'`);
         if (filters.type !== undefined) {
           if (!MATCH_TYPES.has(filters.type)) invalid("Choose a supported match category.");
           values.push(filters.type); clauses.push(`sb.match_type = $${values.length}`);
@@ -887,6 +1157,12 @@ export function createMatchStore(database) {
           values.push(filters.status); clauses.push(`sb.status = $${values.length}`);
         }
         if (options.excludeTestOnly === true) clauses.push("m.test_only = false");
+        if (options.publicLatestResults === true) {
+          clauses.push("sb.status = 'completed'");
+          clauses.push("sb.is_official = true");
+          clauses.push("m.test_only = false");
+          clauses.push("sb.match_type IN ('team_league', 'singles_league', 'doubles_league')");
+        }
         if (options.historicResults === true) {
           clauses.push(`sb.status = 'completed'
             AND sb.is_official = true
@@ -900,8 +1176,48 @@ export function createMatchStore(database) {
                 AND historic_league.status IN ('open', 'active')
             )`);
         }
+        // The public live feed is a minimal scoreboard. Only a viewer with a
+        // match-scoped or competition-organiser relationship may receive the
+        // frame/event projection. Keep the identity decision in SQL so a
+        // caller cannot infer it from request-supplied role data.
+        const viewerCanSeeMatchDetails = viewerId ? `(
+          m.created_by = ${viewerPlaceholder}
+          OR EXISTS (SELECT 1 FROM match_participants mp
+            WHERE mp.match_id = sb.match_id AND mp.user_id = ${viewerPlaceholder})
+          OR EXISTS (SELECT 1 FROM league_memberships lm
+            WHERE lm.league_id = sb.league_id AND lm.user_id = ${viewerPlaceholder}
+              AND lm.status = 'active' AND lm.role IN ('owner', 'administrator'))
+          OR EXISTS (SELECT 1 FROM tournament_events te_view
+            WHERE te_view.id = sb.tournament_event_id AND (
+              te_view.created_by = ${viewerPlaceholder}
+              OR (${shadowFlyerModeEnabled ? "te_view.event_mode<>'shadow_test' AND " : ""}public.breakdish_event_has_permission(te_view.id,${viewerPlaceholder},'manage_draw'))
+              OR (${shadowFlyerModeEnabled ? "te_view.event_mode<>'shadow_test' AND " : ""}public.breakdish_event_has_permission(te_view.id,${viewerPlaceholder},'manage_disputes'))
+            ))
+          OR EXISTS (SELECT 1 FROM money_match_terms mt
+            WHERE mt.match_id = sb.match_id AND mt.appointed_admin_id = ${viewerPlaceholder})
+          OR (sb.match_type = 'team_league' AND EXISTS (
+            SELECT 1 FROM team_registrations tr
+            WHERE tr.user_id = ${viewerPlaceholder} AND tr.league_id = sb.league_id AND tr.season_id = sb.season_id
+              AND tr.team_id IN (sb.home_team_id, sb.away_team_id) AND tr.ended_at IS NULL
+              AND EXISTS (SELECT 1 FROM league_memberships active_lm
+                WHERE active_lm.league_id = tr.league_id AND active_lm.user_id = tr.user_id
+                  AND active_lm.status = 'active')
+          ))
+        )` : "false";
+        const viewerCanOperateLiveMatch = viewerId ? `(
+          EXISTS (SELECT 1 FROM match_participants mp
+            WHERE mp.match_id = sb.match_id AND mp.user_id = ${viewerPlaceholder})
+          OR (sb.match_type = 'team_league' AND EXISTS (
+            SELECT 1 FROM team_registrations tr
+            WHERE tr.user_id = ${viewerPlaceholder} AND tr.league_id = sb.league_id AND tr.season_id = sb.season_id
+              AND tr.team_id IN (sb.home_team_id, sb.away_team_id) AND tr.ended_at IS NULL
+              AND EXISTS (SELECT 1 FROM league_memberships active_lm
+                WHERE active_lm.league_id = tr.league_id AND active_lm.user_id = tr.user_id
+                  AND active_lm.status = 'active')
+          ))
+        )` : "false";
         const currentFrameSelect = options.includeCurrentFrame
-          ? "current_frame.current_frame"
+          ? `current_frame.current_frame, ${viewerCanSeeMatchDetails} AS viewer_can_view_details`
           : "NULL::jsonb AS current_frame";
         const currentFrameJoin = options.includeCurrentFrame ? `
            LEFT JOIN LATERAL (
@@ -914,11 +1230,15 @@ export function createMatchStore(database) {
                'players', coalesce((
                  SELECT jsonb_agg(jsonb_build_object(
                    'side', fp.side, 'slot', fp.slot_number, 'userId', fp.user_id,
-                   'name', coalesce(pp.display_name, u.name), 'isBye', fp.is_bye
+                   'guestId', fp.guest_participant_id,
+                   'name', coalesce(pp.display_name, u.name, gp.display_name, ${eventGuestEnabled ? "event_entry.guest_display_name" : "NULL::text"}),
+                   'isGuest', ${eventGuestEnabled ? "fp.guest_participant_id IS NOT NULL OR event_entry.guest_display_name IS NOT NULL" : "fp.guest_participant_id IS NOT NULL"}, 'isBye', fp.is_bye
                  ) ORDER BY fp.side, fp.slot_number)
                  FROM match_frame_players fp
                  LEFT JOIN "user" u ON u.id = fp.user_id
                  LEFT JOIN player_profiles pp ON pp.user_id = fp.user_id
+                 LEFT JOIN match_guest_participants gp ON gp.id = fp.guest_participant_id AND gp.match_id = fp.match_id
+                 ${eventGuestEnabled ? "LEFT JOIN competition_entries event_entry ON event_entry.id=fp.event_entry_id" : ""}
                  WHERE fp.match_id = f.match_id AND fp.frame_number = f.frame_number
                ), '[]'::jsonb),
                'event', (
@@ -932,14 +1252,34 @@ export function createMatchStore(database) {
              JOIN match_format_snapshots s ON s.match_id = f.match_id AND s.id = f.snapshot_id
              JOIN match_format_snapshot_frames sf ON sf.snapshot_id = s.id AND sf.frame_number = f.frame_number
              WHERE f.match_id = sb.match_id AND f.status <> 'completed'
+               AND ${viewerCanOperateLiveMatch}
              ORDER BY f.frame_number LIMIT 1
            ) current_frame ON true` : "";
-        const limitClause = options.unlimited === true ? "" : "LIMIT 100";
+        const limitClause = options.publicLatestResults === true ? "LIMIT 5" : options.unlimited === true ? "" : "LIMIT 100";
+        const orderClause = options.publicLatestResults === true
+          ? "ORDER BY sb.completed_at DESC NULLS LAST, sb.match_id"
+          : "ORDER BY sb.scheduled_at NULLS LAST, sb.created_at DESC";
+        const eventSideJoin = eventGuestEnabled ? `
+           LEFT JOIN LATERAL (
+             SELECT string_agg(coalesce(entry_row.guest_display_name,profile_row.display_name,user_row.name,entry_row.entry_label), ' / ' ORDER BY side_row.side) FILTER (WHERE side_row.side=1) AS side_one_name,
+                    string_agg(coalesce(entry_row.guest_display_name,profile_row.display_name,user_row.name,entry_row.entry_label), ' / ' ORDER BY side_row.side) FILTER (WHERE side_row.side=2) AS side_two_name
+               FROM match_event_entry_sides side_row
+               JOIN competition_entries entry_row ON entry_row.id=side_row.entry_id
+               LEFT JOIN LATERAL (SELECT user_id FROM competition_entry_participants WHERE entry_id=entry_row.id ORDER BY user_id LIMIT 1) entry_player ON true
+               LEFT JOIN "user" user_row ON user_row.id=entry_player.user_id
+               LEFT JOIN player_profiles profile_row ON profile_row.user_id=entry_player.user_id
+              WHERE side_row.match_id=sb.match_id
+           ) event_sides ON true` : "";
+        const eventSideOneName = eventGuestEnabled ? "event_sides.side_one_name" : "NULL::text";
+        const eventSideTwoName = eventGuestEnabled ? "event_sides.side_two_name" : "NULL::text";
         const result = await client.query(
-          `SELECT sb.*, m.round_number AS round_number, fs.race_to, ${currentFrameSelect},
+          `SELECT ${MATCH_SCOREBOARD_PROJECTION}, m.round_number AS round_number, m.confirmation_mode, fs.race_to, ${currentFrameSelect},
              l.name AS league_name, d.name AS division_name, ht.name AS home_team_name,
-             at.name AS away_team_name, te.name AS tournament_name,
-             hp.display_names AS home_side_name, ap.display_names AS away_side_name
+             at.name AS away_team_name, te.name AS tournament_name, te.status AS tournament_event_status,
+             te.rules_snapshot AS event_rules_snapshot,
+             coalesce(hp.display_names,${eventSideOneName}) AS home_side_name,
+             coalesce(ap.display_names,guest.display_name,${eventSideTwoName}) AS away_side_name,
+             guest.display_name AS guest_opponent_name, guest.recorded_at AS guest_recorded_at
            FROM match_scoreboard sb
            JOIN matches m ON m.id = sb.match_id
            LEFT JOIN match_format_snapshots fs ON fs.match_id = sb.match_id
@@ -964,22 +1304,166 @@ export function createMatchStore(database) {
              LEFT JOIN player_profiles pp ON pp.user_id = mp.user_id
              WHERE mp.match_id = sb.match_id AND mp.side = 2
            ) ap ON true
+           LEFT JOIN match_guest_participants guest ON guest.match_id = sb.match_id
+           ${eventSideJoin}
            ${currentFrameJoin}
            ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
-           ORDER BY sb.scheduled_at NULLS LAST, sb.created_at DESC ${limitClause}`,
+           ${orderClause} ${limitClause}`,
           values
         );
-        return result.rows.map(toMatch);
+        return result.rows.map((row) => {
+          const match = toMatch(row);
+          return options.includeCurrentFrame
+            ? { ...match, viewerCanViewDetails: row.viewer_can_view_details === true }
+            : match;
+        });
       };
-      return options.historicResults === true
+      return options.historicResults === true || options.publicLatestResults === true
         ? withReadOnlyTransaction(database, queryMatches)
         : withTransaction(database, null, queryMatches);
+    },
+
+    async listPublicNearbyMatches(kind) {
+      if (!new Set(["live", "upcoming"]).has(kind)) invalid("Choose live or upcoming public matches.");
+      const status = kind === "live" ? "in_progress" : "scheduled";
+      return withReadOnlyTransaction(database, async (client) => {
+        const result = await client.query(
+          `SELECT m.id, sb.match_type, sb.status, sb.is_official, m.test_only,
+             sb.home_team_id, sb.away_team_id, ht.name AS home_team_name, at.name AS away_team_name,
+             hp.display_names AS home_side_name, ap.display_names AS away_side_name,
+             sb.home_score, sb.away_score, sb.scheduled_at,
+             venue_location.venue_name, venue_location.venue_town, venue_location.venue_postcode,
+             venue_location.latitude, venue_location.longitude
+           FROM matches m
+           JOIN match_scoreboard sb ON sb.match_id=m.id
+           LEFT JOIN teams ht ON ht.id=sb.home_team_id
+           LEFT JOIN teams at ON at.id=sb.away_team_id
+           LEFT JOIN LATERAL (
+             SELECT string_agg(coalesce(pp.display_name,u.name),
+               CASE WHEN sb.match_type='doubles_league' THEN ' / ' ELSE ' & ' END
+               ORDER BY coalesce(pp.display_name,u.name)) AS display_names
+             FROM match_participants mp JOIN "user" u ON u.id=mp.user_id
+             LEFT JOIN player_profiles pp ON pp.user_id=mp.user_id
+             WHERE mp.match_id=m.id AND mp.side=1
+           ) hp ON true
+           LEFT JOIN LATERAL (
+             SELECT string_agg(coalesce(pp.display_name,u.name),
+               CASE WHEN sb.match_type='doubles_league' THEN ' / ' ELSE ' & ' END
+               ORDER BY coalesce(pp.display_name,u.name)) AS display_names
+             FROM match_participants mp JOIN "user" u ON u.id=mp.user_id
+             LEFT JOIN player_profiles pp ON pp.user_id=mp.user_id
+             WHERE mp.match_id=m.id AND mp.side=2
+           ) ap ON true
+           LEFT JOIN LATERAL (
+             SELECT v.name AS venue_name, v.town AS venue_town, v.postcode AS venue_postcode,
+                    latest.latitude, latest.longitude
+             FROM venues v
+             JOIN LATERAL (
+               SELECT status, latitude, longitude FROM venue_location_verification_events
+                WHERE venue_id=v.id ORDER BY id DESC LIMIT 1
+             ) latest ON latest.status='verified'
+             WHERE v.id=m.venue_id AND v.verification_status='verified'
+           ) venue_location ON true
+           WHERE sb.match_type IN ('team_league','singles_league','doubles_league')
+             AND sb.is_official=true AND m.test_only=false AND sb.status=$1
+           ORDER BY sb.scheduled_at NULLS LAST, sb.created_at DESC, m.id`,
+          [status]
+        );
+        return result.rows.map((row) => ({
+          id: row.id,
+          type: row.match_type,
+          status: row.status === "in_progress" ? "live" : "scheduled",
+          isOfficial: row.is_official === true,
+          testOnly: row.test_only === true,
+          homeTeam: row.home_team_name ?? null,
+          awayTeam: row.away_team_name ?? null,
+          homeSideName: row.home_side_name ?? null,
+          awaySideName: row.away_side_name ?? null,
+          homeScore: Number(row.home_score || 0),
+          awayScore: Number(row.away_score || 0),
+          scheduledAt: row.scheduled_at,
+          publicSummary: true,
+          venueLocation: row.latitude == null || row.longitude == null ? null : {
+            name: row.venue_name,
+            town: row.venue_town,
+            postcode: row.venue_postcode,
+            latitude: Number(row.latitude),
+            longitude: Number(row.longitude),
+            verificationStatus: "verified",
+            publiclyAccessible: true,
+            precision: "approximate_postcode"
+          }
+        }));
+      });
+    },
+
+    async listMatchVenueMappingHistory(actorId, matchId) {
+      const actor = cleanAccountId(actorId, "account ID");
+      const matchKey = cleanUuid(matchId, "match ID");
+      return withTransaction(database, actor, async (client) => {
+        await requireSuperAdminForUnscopedEventAdmin(client, actor);
+        const result = await client.query(
+          `SELECT id,match_id,old_venue_id,new_venue_id,actor_user_id,reason,occurred_at
+             FROM match_venue_mapping_events WHERE match_id=$1 ORDER BY id`, [matchKey]
+        );
+        return result.rows.map((row) => ({
+          id: row.id, matchId: row.match_id, previousVenueId: row.old_venue_id,
+          venueId: row.new_venue_id, actorUserId: row.actor_user_id,
+          reason: row.reason, occurredAt: row.occurred_at
+        }));
+      });
+    },
+
+    async mapMatchVenue(actorId, matchId, venueId, reason) {
+      const actor = cleanAccountId(actorId, "account ID");
+      const matchKey = cleanUuid(matchId, "match ID");
+      const venueKey = venueId == null ? null : cleanUuid(venueId, "venue ID");
+      if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 1000) {
+        invalid("Provide a mapping reason of up to 1000 characters.");
+      }
+      return withTransaction(database, actor, async (client) => {
+        await requireSuperAdminForUnscopedEventAdmin(client, actor, { lockAssignment: true });
+        const match = await requireMatch(client, matchKey, true);
+        if (!ROUND_ROBIN_TYPES.has(match.match_type) || match.is_official !== true || match.test_only === true) {
+          throw new LeagueStoreError(409, "Only a public competitive match can be associated with a verified venue.");
+        }
+        await client.query("SELECT set_config('breakdish.allow_admin_amendment', 'on', true)");
+        await client.query("SELECT set_config('breakdish.audit_action', $1, true)", [venueKey ? "venue_mapped" : "venue_unmapped"]);
+        await client.query("SELECT set_config('breakdish.venue_mapping_reason', $1, true)", [reason.trim()]);
+        const updated = await client.query(
+          "UPDATE matches SET venue_id=$2 WHERE id=$1 RETURNING id, venue_id",
+          [matchKey, venueKey]
+        );
+        return { matchId: updated.rows[0].id, venueId: updated.rows[0].venue_id };
+      });
     },
 
     async getMatch(matchId, viewerId = null) {
       return withTransaction(database, null, async (client) => {
         const match = await requireMatch(client, cleanUuid(matchId, "match ID"));
-        if (["practice", "money_match"].includes(match.match_type)) {
+        let privateViewerPermitted = false;
+        let isShadowFlyerMatch = false;
+        if (shadowFlyerModeEnabled && match.match_type === "tournament_flyer" && match.tournament_event_id) {
+          const visibility = await client.query(
+            `SELECT event_mode,created_by FROM tournament_events WHERE id=$1`, [match.tournament_event_id]
+          );
+          if (visibility.rows[0]?.event_mode === "shadow_test") {
+            isShadowFlyerMatch = true;
+            if (!viewerId) throw new LeagueStoreError(404,"This match could not be found.");
+            const permitted = visibility.rows[0].created_by === viewerId || (await client.query(
+              `SELECT public.breakdish_event_has_permission($1,$2,'view_private') OR
+                      public.breakdish_event_has_permission($1,$2,'manage_event') AS permitted`,
+              [match.tournament_event_id,viewerId]
+            )).rows[0]?.permitted === true;
+            if (!permitted) throw new LeagueStoreError(404,"This match could not be found.");
+            privateViewerPermitted = true;
+          }
+        }
+        if (match.match_type === "casual_singles" || match.confirmation_mode === "owner_attestation") {
+          if (!viewerId) throw new LeagueStoreError(401, "Sign in to view this private match.");
+          if (match.created_by !== viewerId) throw new LeagueStoreError(404, "This match could not be found.");
+          privateViewerPermitted = true;
+        } else if (["practice", "money_match"].includes(match.match_type)) {
           if (!viewerId) throw new LeagueStoreError(401, "Sign in to view this private match.");
           const permitted = await client.query(
             `SELECT 1 FROM matches m WHERE m.id = $1 AND (m.created_by = $2 OR EXISTS (
@@ -990,8 +1474,10 @@ export function createMatchStore(database) {
             [match.id, viewerId]
           );
           if (!permitted.rows[0]) throw new LeagueStoreError(403, "Only the match creator, a recorded participant or its appointed Money Match Admin can view this private match.");
+          privateViewerPermitted = true;
         }
         const details = await matchWithDetails(client, match.id, viewerId);
+        if (isShadowFlyerMatch) details.match.eventMode = "shadow_test";
         const canOperate = await canOperateMatch(client, match, viewerId);
         const canConfirm = ["awaiting_confirmation", "disputed"].includes(match.status);
         const confirmableSides = [];
@@ -1003,6 +1489,9 @@ export function createMatchStore(database) {
             }
           }
         }
+        const canViewAudit = await canViewMatchAudit(client, match, viewerId);
+        const canViewDetails = privateViewerPermitted || canOperate || canViewAudit
+          || await hasMatchOrganizerPermission(client, match, viewerId);
         const retractableSides = [];
         if (viewerId && ["awaiting_confirmation", "disputed"].includes(match.status)) {
           for (const confirmation of details.confirmations) {
@@ -1018,12 +1507,14 @@ export function createMatchStore(database) {
           ...details,
           permissions: {
             canOperate,
+            canViewDetails,
             canStart: match.status === "scheduled" && canOperate,
             canScore: match.status === "in_progress" && canOperate,
             canRaiseDispute: canConfirm && await canOperateMatch(client, match, viewerId, ["awaiting_confirmation", "disputed"]),
+            canCorrectGuestName: Boolean(match.confirmation_mode === "owner_attestation" && match.created_by === viewerId),
             confirmableSides,
             canFinalize: await canFinalizeMatch(client, match, viewerId),
-            canViewAudit: await canViewMatchAudit(client, match, viewerId),
+            canViewAudit,
             retractableSides
           }
         };
@@ -1034,6 +1525,7 @@ export function createMatchStore(database) {
       const name = typeof details.name === "string" ? details.name.trim() : "";
       if (!name || name.length > 160) invalid("Enter a tournament or flyer name up to 160 characters.");
       return withTransaction(database, actorId, async (client) => {
+        await requireSuperAdminForUnscopedEventAdmin(client, actorId, { lockAssignment: true });
         const created = await client.query(
           `INSERT INTO tournament_events(name, description, venue, starts_at, created_by)
            VALUES($1, $2, $3, $4, $5) RETURNING id, name, description, venue, starts_at, status`,
@@ -1043,11 +1535,26 @@ export function createMatchStore(database) {
       });
     },
 
-    async listTournamentEvents() {
-      return withTransaction(database, null, async (client) => {
+    async listTournamentEvents(actorId) {
+      return withReadOnlyTransaction(database, async (client) => {
+        await requireSuperAdminForUnscopedEventAdmin(client, actorId);
         const result = await client.query(
           `SELECT id, name, description, venue, starts_at, status
            FROM tournament_events WHERE status <> 'cancelled' ORDER BY starts_at NULLS LAST, created_at DESC LIMIT 100`
+        );
+        return result.rows;
+      });
+    },
+
+    async listPublicTournamentEvents() {
+      return withReadOnlyTransaction(database, async (client) => {
+        // Lifecycle values are not publication consent; this schema has no independent
+        // publication state or publish action, so public listing fails closed.
+        const result = await client.query(
+          `SELECT id, name, description, venue, starts_at, status
+           FROM tournament_events
+           WHERE false
+           ORDER BY starts_at NULLS LAST, created_at DESC LIMIT 100`
         );
         return result.rows;
       });
@@ -1267,7 +1774,7 @@ export function createMatchStore(database) {
           );
           assertFrameMaterializationBudget(fixtures.rowCount + 1, frames.length); // include the new league template
           for (const fixture of fixtures.rows) {
-            await replaceSnapshotFrames(client, fixture.id, fixture.snapshot_id, templateId, version, name, raceTo, actorId);
+            await replaceSnapshotFrames(client, fixture.id, fixture.snapshot_id, templateId, version, name, raceTo, actorId, useScopedCorrectionFunctions);
             updatedMatches++;
           }
         }
@@ -1290,7 +1797,7 @@ export function createMatchStore(database) {
         if (current.rows[0].race_to == null) throw new LeagueStoreError(409, "Update the league format and set its Race-to target before applying it to a fixture.");
         const snapshot = await client.query("SELECT id FROM match_format_snapshots WHERE match_id = $1", [match.id]);
         if (!snapshot.rows[0]) throw new LeagueStoreError(409, "This fixture has no match-format snapshot.");
-        await replaceSnapshotFrames(client, match.id, snapshot.rows[0].id, current.rows[0].id, current.rows[0].version, current.rows[0].name, Number(current.rows[0].race_to), actorId);
+        await replaceSnapshotFrames(client, match.id, snapshot.rows[0].id, current.rows[0].id, current.rows[0].version, current.rows[0].name, Number(current.rows[0].race_to), actorId, useScopedCorrectionFunctions);
         return matchWithDetails(client, match.id, actorId);
       });
     },
@@ -1326,7 +1833,7 @@ export function createMatchStore(database) {
         }
         const snapshot = await client.query("SELECT id FROM match_format_snapshots WHERE match_id = $1", [match.id]);
         if (!snapshot.rows[0]) throw new LeagueStoreError(409, "This fixture has no match-format snapshot.");
-        await replaceSnapshotFrames(client, match.id, snapshot.rows[0].id, templateId, version, name, raceTo, actorId);
+        await replaceSnapshotFrames(client, match.id, snapshot.rows[0].id, templateId, version, name, raceTo, actorId, useScopedCorrectionFunctions);
         return matchWithDetails(client, match.id, actorId);
       });
     },
@@ -1365,14 +1872,53 @@ export function createMatchStore(database) {
       const type = details.type;
       rejectBestOf(details);
       if (!MATCH_TYPES.has(type)) invalid("Choose a supported match category.");
+      const eventFixtureMode = options.eventFixture === true;
+      if (options.eventFixture !== undefined && typeof options.eventFixture !== "boolean") {
+        invalid("Event fixture match creation must use the guarded event workflow.");
+      }
+      if (eventFixtureMode && type !== "tournament_flyer") {
+        invalid("A draw fixture can create only its own Tournament or Flyer match.");
+      }
+      if (Object.hasOwn(details, "drawFixtureId") && !eventFixtureMode) {
+        invalid("Draw fixture links are assigned only by the authenticated event fixture workflow.");
+      }
+      if (Object.hasOwn(details, "practiceInvitationId")) invalid("Practice invitation references are assigned by the server.");
+      if (["guestDisplayName", "guestOpponentId", "guestParticipantId", "confirmationMode", "ownerAttestation"].some((key) => Object.hasOwn(details, key))) {
+        invalid("Guest identity and confirmation mode are assigned only by the authenticated guest-match workflow.");
+      }
       if (Object.hasOwn(details, "testOnly") || Object.hasOwn(details, "testRequestKey")) {
         invalid("Test-only matches must be created through the Super Admin test-practice endpoint.");
       }
+      let guestOpponentName = null;
+      if (options.guestOpponentName !== undefined) {
+        try { guestOpponentName = validateGuestDisplayName(options.guestOpponentName); }
+        catch (error) { invalid(error.message); }
+      }
+      const hasGuestOpponent = guestOpponentName !== null;
+      if (type === "casual_singles" && !hasGuestOpponent) {
+        throw new LeagueStoreError(403, "Casual Singles matches require one match-scoped guest opponent.");
+      }
+      if (hasGuestOpponent && !["casual_singles", "practice"].includes(type)) {
+        throw new LeagueStoreError(403, "Guest opponents are available only in Casual Singles and Practice matches.");
+      }
+      if (hasGuestOpponent && (Array.isArray(details.participants) || options.practiceInvitationId != null
+        || options.testOnly === true || options.testRequestKey != null || options.idempotencyKey != null)) {
+        invalid("A guest match has one authenticated creator and one guest; registered participants, invitations and test-only controls are not accepted.");
+      }
       const testOnly = options.testOnly === true;
       if (testOnly && type !== "practice") invalid("Only a Practice Match can be marked test-only.");
+      const practiceInvitationId = options.practiceInvitationId == null
+        ? null : cleanUuid(options.practiceInvitationId, "Practice invitation ID");
+      if (type === "practice" && !testOnly && !practiceInvitationId && !hasGuestOpponent) {
+        throw new LeagueStoreError(403, "Ordinary Practice Matches must be created through a confirmed player invitation.");
+      }
+      if ((practiceInvitationId && (type !== "practice" || testOnly || !options.transactionClient?.query)) ||
+          (options.transactionClient && !practiceInvitationId)) {
+        invalid("A Practice invitation can only be confirmed within its locked creation transaction.");
+      }
       const testRequestKey = testOnly ? cleanUuid(options.idempotencyKey, "idempotency key") : null;
       if (!testOnly && options.idempotencyKey != null) invalid("An idempotency key is reserved for Super Admin test-only Practice Matches.");
-      const scheduledAt = details.scheduledAt === undefined || details.scheduledAt === null || details.scheduledAt === ""
+      let scheduledAt = details.scheduledAt === undefined || details.scheduledAt === null || details.scheduledAt === ""
         ? null : new Date(details.scheduledAt);
       if (scheduledAt && Number.isNaN(scheduledAt.getTime())) invalid("Enter a valid fixture date and time.");
       if (details.venue != null && (typeof details.venue !== "string" || details.venue.trim().length > 160)) {
@@ -1380,7 +1926,7 @@ export function createMatchStore(database) {
       }
       const venue = typeof details.venue === "string" ? details.venue.trim() || null : null;
 
-      return withTransaction(database, actorId, async (client) => {
+      const createWithinTransaction = async (client) => {
         if (testOnly) {
           const superAdmin = await client.query(
             "SELECT 1 FROM platform_roles WHERE user_id = $1 AND role = 'super_admin'",
@@ -1401,6 +1947,40 @@ export function createMatchStore(database) {
         let frameList;
         let raceTo;
         let doublesEntries = null;
+        let fixtureLink = null;
+        let fixtureEntrantSides = null;
+        let eventGuestEntrantSides = null;
+        let fixtureLinkPersisted = false;
+        let eventParticipantsPersisted = false;
+        let participantsForInsert = Array.isArray(details.participants) ? details.participants : null;
+
+        let invitation = null;
+        if (practiceInvitationId) {
+          const selectedInvitation = await client.query(
+            `SELECT creator_user_id, claimant_user_id, status, race_to, frames, format_name,
+               expires_at > clock_timestamp() AS not_expired
+             FROM practice_invitations WHERE id = $1 FOR UPDATE`, [practiceInvitationId]
+          );
+          invitation = selectedInvitation.rows[0];
+          const suppliedParticipants = Array.isArray(details.participants) ? details.participants : [];
+          if (!invitation || invitation.creator_user_id !== actorId ||
+              invitation.status !== "accepted_pending_creator" ||
+              invitation.not_expired !== true ||
+              invitation.claimant_user_id === actorId || suppliedParticipants.length !== 2 ||
+              suppliedParticipants[0]?.userId !== actorId || Number(suppliedParticipants[0]?.side) !== 1 ||
+              suppliedParticipants[1]?.userId !== invitation.claimant_user_id || Number(suppliedParticipants[1]?.side) !== 2 ||
+              details.raceTo !== Number(invitation.race_to) || details.formatName !== invitation.format_name) {
+            throw new LeagueStoreError(409, "This Practice invitation is no longer valid for match creation.");
+          }
+          const storedFrames = Array.isArray(invitation.frames) ? invitation.frames : JSON.parse(invitation.frames);
+          const expectedFrames = storedFrames.map((frame, index) => ({
+            frameNumber: Number(frame.frameNumber ?? index + 1), type: frame.type
+          }));
+          const suppliedFormat = raceFormatFromDetails(details);
+          if (JSON.stringify(expectedFrames) !== JSON.stringify(suppliedFormat.frames)) {
+            throw new LeagueStoreError(409, "The accepted Practice format no longer matches this invitation.");
+          }
+        }
 
         if (["team_league", "singles_league", "doubles_league"].includes(type)) {
           if (!leagueId || !seasonId) invalid("Select the league and season for this league match.");
@@ -1488,13 +2068,89 @@ export function createMatchStore(database) {
           raceFormatFromDetails({ raceTo, frames: frameList });
         } else if (type === "tournament_flyer") {
           if (!tournamentEventId) invalid("Select a tournament or flyer event.");
-          const event = await client.query("SELECT id, created_by FROM tournament_events WHERE id = $1 FOR UPDATE", [tournamentEventId]);
+          const event = await client.query(
+            "SELECT id, created_by, status, registration_status, competition_type, rules_snapshot, venue FROM tournament_events WHERE id = $1 FOR UPDATE",
+            [tournamentEventId]
+          );
           if (!event.rows[0]) throw new LeagueStoreError(404, "This tournament or flyer could not be found.");
-          if (event.rows[0].created_by !== actorId) throw new LeagueStoreError(403, "Only the tournament organiser can create matches for this event.");
-          ({ frames: frameList, raceTo } = raceFormatFromDetails(details));
+          if (eventFixtureMode) {
+            const drawId = cleanUuid(details.drawId, "draw ID");
+            const fixtureId = cleanUuid(details.drawFixtureId, "draw fixture ID");
+            const permission = await client.query(
+              "SELECT breakdish_event_has_permission($1,$2,'manage_draw') AS permitted",
+              [tournamentEventId, actorId]
+            );
+            if (permission.rows[0]?.permitted !== true) {
+              throw new LeagueStoreError(403, "Draw-management permission is required to create an event fixture match.");
+            }
+            if (event.rows[0].competition_type !== "singles" || event.rows[0].status === "cancelled"
+                || event.rows[0].status === "completed" || event.rows[0].registration_status !== "closed") {
+              throw new LeagueStoreError(409, "A saved fixture match requires a closed-registration, active Singles event.");
+            }
+            const fixtureResult = await client.query(
+              `SELECT fixture_row.draw_kind, fixture_row.match_id, fixture_row.scheduled_at,
+                      fixture_row.side_one_entry_id, fixture_row.side_one_source_fixture_id,
+                      fixture_row.side_one_source_outcome, fixture_row.side_two_entry_id,
+                      fixture_row.side_two_source_fixture_id, fixture_row.side_two_source_outcome,
+                      draw_row.event_id, draw_row.status AS draw_status,
+                      draw_row.competition_format,
+                      EXISTS (SELECT 1 FROM tournament_event_draws replacement_row
+                               WHERE replacement_row.event_id=draw_row.event_id
+                                 AND replacement_row.supersedes_draw_id=draw_row.id
+                                 AND replacement_row.status='confirmed') AS is_superseded
+                 FROM tournament_event_draw_fixtures fixture_row
+                 JOIN tournament_event_draws draw_row ON draw_row.id=fixture_row.draw_id
+                WHERE fixture_row.id=$1 AND fixture_row.draw_id=$2 AND draw_row.event_id=$3
+                FOR UPDATE OF draw_row, fixture_row`,
+              [fixtureId, drawId, tournamentEventId]
+            );
+            const fixture = fixtureResult.rows[0];
+            if (!fixture || fixture.draw_status !== "confirmed" || !["main", "plate"].includes(fixture.draw_kind)) {
+              throw new LeagueStoreError(404, "This confirmed event draw fixture could not be found.");
+            }
+            if (fixture.is_superseded === true) {
+              throw new LeagueStoreError(409, "This draw version has been replaced; create matches from the current confirmed draw.");
+            }
+            if (fixture.match_id) throw new LeagueStoreError(409, "This draw fixture already has its saved match.");
+            // A persisted draw owns the fixture schedule; client input cannot replace it.
+            scheduledAt = fixture.scheduled_at ?? null;
+            const sideOne = await resolveEventDrawEntry(client, tournamentEventId, drawId,
+              fixture.side_one_entry_id, fixture.side_one_source_fixture_id, fixture.side_one_source_outcome,
+              { targetDrawKind: fixture.draw_kind, guestEntrantsEnabled: eventGuestMatchLifecycleEnabled });
+            const sideTwo = await resolveEventDrawEntry(client, tournamentEventId, drawId,
+              fixture.side_two_entry_id, fixture.side_two_source_fixture_id, fixture.side_two_source_outcome,
+              { targetDrawKind: fixture.draw_kind, guestEntrantsEnabled: eventGuestMatchLifecycleEnabled });
+            if (sideOne?.identityKind === "guest" || sideTwo?.identityKind === "guest") {
+              if (!eventGuestMatchLifecycleEnabled) {
+              throw new LeagueStoreError(409, "This Flyer draw includes an organizer-managed guest. Guest-side Match Engine scoring and result confirmation are not enabled until the event-entry match schema and acceptance gates are complete.");
+              }
+            }
+            if (!sideOne || !sideTwo) {
+              throw new LeagueStoreError(409, "A saved Singles match needs two different resolved entrants.");
+            }
+            if (sideOne.identityKind === "guest" || sideTwo.identityKind === "guest") {
+              try {
+                eventGuestEntrantSides = normalizeEventMatchSides([
+                  { ...sideOne, side: 1 }, { ...sideTwo, side: 2 }
+                ]);
+              } catch (error) { throw new LeagueStoreError(409, error.message); }
+              if (eventGuestEntrantSides.length !== 2) throw new LeagueStoreError(409, "A Flyer fixture needs two distinct event entrants.");
+            } else if (sideOne.entryId === sideTwo.entryId || sideOne.userId === sideTwo.userId) {
+              throw new LeagueStoreError(409, "A saved Singles match needs two different resolved entrants.");
+            }
+            const eventFormat = eventSinglesRaceFormat(event.rows[0].rules_snapshot);
+            ({ frames: frameList, raceTo } = raceFormatFromDetails(eventFormat));
+            participantsForInsert = [sideOne, sideTwo].flatMap((side, index) =>
+              side.identityKind === "guest" ? [] : [{ userId: side.userId, side: index + 1 }]);
+            fixtureLink = { drawId, fixtureId, eventId: tournamentEventId };
+            fixtureEntrantSides = [sideOne,sideTwo];
+          } else {
+            if (event.rows[0].created_by !== actorId) throw new LeagueStoreError(403, "Only the event owner can create an unlinked event match.");
+            ({ frames: frameList, raceTo } = raceFormatFromDetails(details));
+          }
         } else {
           ({ frames: frameList, raceTo } = raceFormatFromDetails(details));
-          if (type === "practice" || type === "money_match") {
+          if ((type === "practice" || type === "money_match") && !hasGuestOpponent) {
             if (!Array.isArray(details.participants) || details.participants.length !== 2 || new Set(details.participants.map((p) => p.side)).size !== 2) {
               invalid("Record one registered player on each side before creating this match.");
             }
@@ -1509,11 +2165,69 @@ export function createMatchStore(database) {
 
         const insert = await client.query(
           `INSERT INTO matches(match_type, league_id, season_id, division_id, home_team_id, away_team_id,
-             tournament_event_id, scheduled_at, venue, created_by, test_only, test_request_key)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-          [type, leagueId, seasonId, divisionId, homeTeamId, awayTeamId, tournamentEventId, scheduledAt, venue, actorId, testOnly, testRequestKey]
+             tournament_event_id, scheduled_at, venue, created_by, test_only, test_request_key, practice_invitation_id, confirmation_mode)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+          [type, leagueId, seasonId, divisionId, homeTeamId, awayTeamId, tournamentEventId, scheduledAt, venue,
+            actorId, testOnly, testRequestKey, practiceInvitationId,
+            eventGuestEntrantSides ? eventMatchConfirmationMode(eventGuestEntrantSides) : hasGuestOpponent ? "owner_attestation" : "both_sides"]
         );
         const matchId = insert.rows[0].id;
+        if (eventGuestEntrantSides && fixtureLink) {
+          const linked = await client.query(
+            `UPDATE tournament_event_draw_fixtures SET match_id=$3
+              WHERE id=$1 AND draw_id=$2 AND match_id IS NULL RETURNING id`,
+            [fixtureLink.fixtureId, fixtureLink.drawId, matchId]
+          );
+          if (linked.rowCount !== 1) throw new LeagueStoreError(409, "The draw fixture changed before its match link could be saved.");
+          fixtureLinkPersisted = true;
+          for (const side of eventGuestEntrantSides) {
+            await client.query(
+              `INSERT INTO match_event_entry_sides(match_id,event_id,draw_id,draw_fixture_id,side,entry_id,created_by)
+               VALUES($1,$2,$3,$4,$5,$6,$7)`,
+              [matchId,fixtureLink.eventId,fixtureLink.drawId,fixtureLink.fixtureId,side.side,side.entryId,actorId]
+            );
+          }
+          for (const participant of participantsForInsert ?? []) {
+            await client.query(
+              `INSERT INTO match_participants(match_id,user_id,side,added_by)
+               VALUES($1,$2,$3,$4)`, [matchId,participant.userId,participant.side,actorId]
+            );
+          }
+          eventParticipantsPersisted = true;
+        }
+        let guestParticipantId = null;
+        if (hasGuestOpponent) {
+          const ownerId = cleanAccountId(actorId, "account ID");
+          await client.query(
+            `INSERT INTO match_participants(match_id, user_id, side, added_by)
+             VALUES($1,$2,1,$2)`, [matchId, ownerId]
+          );
+          const guest = await client.query(
+            `INSERT INTO match_guest_participants(match_id, side, display_name, recorded_by)
+             VALUES($1,2,$2,$3) RETURNING id`, [matchId, guestOpponentName, ownerId]
+          );
+          guestParticipantId = guest.rows[0].id;
+        }
+        if (eventGuestEntrantSides) {
+          if (frameList.some((frame) => frame.type !== "singles")) invalid("Guest Flyer fixtures use persisted Singles Race-to-Frames only.");
+          for (const frame of frameList) {
+            for (const side of eventGuestEntrantSides) {
+              if (side.identityKind === "guest") {
+                await client.query(
+                  `INSERT INTO match_frame_players(match_id,frame_number,side,slot_number,user_id,guest_participant_id,event_entry_id,is_bye,selected_by)
+                   VALUES($1,$2,$3,1,NULL,NULL,$4,false,$5)`,
+                  [matchId,frame.frameNumber,side.side,side.entryId,actorId]
+                );
+              } else {
+                await client.query(
+                  `INSERT INTO match_frame_players(match_id,frame_number,side,slot_number,user_id,guest_participant_id,is_bye,selected_by)
+                   VALUES($1,$2,$3,1,$4,NULL,false,$5)`,
+                  [matchId,frame.frameNumber,side.side,side.userId,actorId]
+                );
+              }
+            }
+          }
+        }
         if (type === "doubles_league") {
           for (let index = 0; index < doublesEntries.length; index++) {
             await client.query(
@@ -1536,8 +2250,20 @@ export function createMatchStore(database) {
           [matchId, template?.id ?? null, template?.version ?? null, template?.name ?? String(details.formatName || "Agreed match format").slice(0, 120), raceTo, actorId]
         );
         await insertSnapshotFrames(client, snapshot.rows[0].id, frameList);
-        if (Array.isArray(details.participants)) {
-          for (const participant of details.participants) {
+        if (hasGuestOpponent) {
+          if (frameList.some((frame) => frame.type !== "singles")) {
+            invalid("Guest matches use persisted Singles Race-to-Frames only.");
+          }
+          for (const frame of frameList) {
+            await client.query(
+              `INSERT INTO match_frame_players(match_id, frame_number, side, slot_number, user_id, guest_participant_id, is_bye, selected_by)
+               VALUES($1,$2,1,1,$3,NULL,false,$3), ($1,$2,2,1,NULL,$4,false,$3)`,
+              [matchId, frame.frameNumber, actorId, guestParticipantId]
+            );
+          }
+        }
+        if (Array.isArray(participantsForInsert) && !eventParticipantsPersisted) {
+          for (const participant of participantsForInsert) {
             const userId = typeof participant.userId === "string" ? participant.userId.trim() : "";
             const side = Number(participant.side);
             if (!userId || ![1, 2].includes(side)) invalid("Each match participant needs an account and side.");
@@ -1573,7 +2299,62 @@ export function createMatchStore(database) {
             [matchId, playerA, playerB, wager.toFixed(2), cleanAccountId(terms.adminUserId, "Match Admin account ID"), snapshot.rows[0].id, actorId]
           );
         }
+        if (fixtureLink && !fixtureLinkPersisted) {
+          const linked = await client.query(
+            `UPDATE tournament_event_draw_fixtures SET match_id=$3
+              WHERE id=$1 AND draw_id=$2 AND match_id IS NULL
+              RETURNING id`,
+            [fixtureLink.fixtureId, fixtureLink.drawId, matchId]
+          );
+          if (linked.rowCount !== 1) throw new LeagueStoreError(409, "The draw fixture changed before its match link could be saved.");
+        }
+        if (fixtureLink && fixtureEntrantSides && !eventGuestEntrantSides
+            && process.env.BREAKDISH_EVENT_GUEST_ENTRANTS_ENABLED === "true") {
+          for (let index=0;index<fixtureEntrantSides.length;index++) {
+            await client.query(
+              `INSERT INTO match_event_entry_sides(match_id,event_id,draw_id,draw_fixture_id,side,entry_id,created_by)
+               VALUES($1,$2,$3,$4,$5,$6,$7)`,
+              [matchId,fixtureLink.eventId,fixtureLink.drawId,fixtureLink.fixtureId,index+1,fixtureEntrantSides[index].entryId,actorId]
+            );
+          }
+        }
         return matchWithDetails(client, matchId, actorId);
+      };
+      return practiceInvitationId
+        ? createWithinTransaction(options.transactionClient)
+        : withTransaction(database, actorId, createWithinTransaction);
+    },
+
+    async updateGuestOpponentName(matchId, actorId, details) {
+      let displayName;
+      try { displayName = validateGuestDisplayName(details.displayName); }
+      catch (error) { invalid(error.message); }
+      const reason = typeof details.reason === "string" ? details.reason.trim() : "";
+      if (reason.length > 1000) invalid("The correction reason must be 1,000 characters or fewer.");
+      return withTransaction(database, actorId, async (client) => {
+        const match = await requireMatch(client, cleanUuid(matchId, "match ID"), true);
+        if (!actorId || match.created_by !== actorId
+          || !["casual_singles", "practice"].includes(match.match_type)
+          || match.confirmation_mode !== "owner_attestation") {
+          throw new LeagueStoreError(403, "Only the registered creator can update this private guest opponent.");
+        }
+        const started = match.started_at != null;
+        if (started && !reason) invalid("Enter a reason for a guest-name correction after the match has started.");
+        if (["completed", "disputed"].includes(match.status)) {
+          await requireCompletedMatchAmendment(client, match, actorId);
+        } else if (started) {
+          await client.query("SELECT set_config('breakdish.allow_admin_amendment', 'on', true)");
+          await client.query("SELECT set_config('breakdish.audit_action', 'guest_name_corrected', true)");
+        } else {
+          await client.query("SELECT set_config('breakdish.audit_action', 'guest_name_updated', true)");
+        }
+        if (started) await client.query("SELECT set_config('breakdish.guest_name_correction_reason', $1, true)", [reason]);
+        const updated = await client.query(
+          "UPDATE match_guest_participants SET display_name = $2 WHERE match_id = $1 RETURNING id",
+          [match.id, displayName]
+        );
+        if (!updated.rows[0]) throw new LeagueStoreError(404, "This guest opponent could not be found.");
+        return matchWithDetails(client, match.id, actorId);
       });
     },
 
@@ -1646,6 +2427,9 @@ export function createMatchStore(database) {
       if (![1, 2].includes(side)) invalid("Choose a valid side.");
       return withTransaction(database, actorId, async (client) => {
         const match = await requireMatch(client, cleanUuid(matchId, "match ID"), true);
+        if (["owner_attestation", "event_organizer_attestation"].includes(match.confirmation_mode)) {
+          throw new LeagueStoreError(403, "Guest match participants are fixed when the match is created.");
+        }
         const amendment = await requireCompletedMatchAmendment(client, match, actorId);
         if (match.status !== "in_progress" && !amendment) {
           throw new LeagueStoreError(409, "Player selections can be changed only while the scoreboard is active.");
@@ -1674,7 +2458,7 @@ export function createMatchStore(database) {
         }
         if (new Set(players).size !== players.length) invalid("A player cannot occupy two slots in the same frame.");
         await client.query("SELECT set_config('breakdish.audit_action', $1, true)", [amendment ? "admin_amendment" : "player_selection_changed"]);
-        await client.query("DELETE FROM match_frame_players WHERE match_id = $1 AND frame_number = $2 AND side = $3", [match.id, frameNumber, side]);
+        await deleteFramePlayers(client, match.id, frameNumber, side, useScopedCorrectionFunctions);
         if (isBye) {
           for (let slot = 1; slot <= slotCount; slot++) {
             await client.query(
@@ -1727,12 +2511,17 @@ export function createMatchStore(database) {
     async completeFrame(matchId, frameNumber, actorId, details) {
       return withTransaction(database, actorId, async (client) => {
         const match = await requireMatch(client, cleanUuid(matchId, "match ID"), true);
-        const amendment = await requireCompletedMatchAmendment(client, match, actorId);
+        const amendment = await requireCompletedMatchAmendment(client, match, actorId, {
+          allowSameWinnerLinkedFixtureCorrection: true
+        });
+        // Check match-side authority before returning lifecycle conflicts so a private
+        // match's state is not disclosed to an unrelated authenticated account.
+        if (!amendment) await requireMatchOperator(client, match, actorId, [match.status]);
         if (match.status === "disputed" && !amendment) throw new LeagueStoreError(409, "Resolve the active dispute before changing the scoreboard.");
         if (match.status !== "in_progress" && !amendment) throw new LeagueStoreError(409, "Start the match before entering a frame result.");
-        if (!amendment) await requireMatchOperator(client, match, actorId);
         const existing = await client.query(
-          `SELECT f.*, sf.frame_type, fe.event_type AS saved_event_type,
+          `SELECT f.status, f.outcome_type, f.winner_side, f.forfeiting_side,
+             sf.frame_type, fe.event_type AS saved_event_type,
              fe.user_id AS saved_event_user_id
            FROM match_frames f
            JOIN match_format_snapshot_frames sf ON sf.snapshot_id = f.snapshot_id AND sf.frame_number = f.frame_number
@@ -1762,6 +2551,9 @@ export function createMatchStore(database) {
         if (match.status === "completed" && !amendment) throw new LeagueStoreError(403, "An administrator amendment is required to change a final result.");
         const eventType = outcome === "played" && ["dish", "counter_dish"].includes(details.dishEvent) ? details.dishEvent : null;
         const eventUserId = eventType && typeof details.dishPlayerId === "string" ? details.dishPlayerId : null;
+        if (eventType && match.confirmation_mode === "event_organizer_attestation") {
+          await requireEventMatchAchievementPlayer(client, match.id, frameNumber, eventUserId);
+        }
         const previous = existing.rows[0];
         const sameResult = previous.status === "completed"
           && previous.outcome_type === outcome
@@ -1770,11 +2562,30 @@ export function createMatchStore(database) {
           && (previous.saved_event_type ?? null) === eventType
           && (!eventType || previous.saved_event_user_id === eventUserId);
         if (sameResult) return matchWithDetails(client, match.id, actorId);
+        if (amendment?.dependentFixtures?.some((fixture) => fixture.matchId)) {
+          const currentScore = await client.query(
+            `SELECT home_score,away_score,winner_side FROM match_scoreboard WHERE match_id=$1`,
+            [match.id]
+          );
+          const score = currentScore.rows[0];
+          const projectedWinner = score && projectedFrameScoreWinner({
+            homeScore: score.home_score,
+            awayScore: score.away_score,
+            previousStatus: previous.status,
+            previousWinnerSide: previous.winner_side,
+            nextWinnerSide: winnerSide
+          });
+          if (!score || !preservesProgressionWinner(score.winner_side, projectedWinner)) {
+            throw new LeagueStoreError(409, "This result already feeds a saved later fixture. Correct the frame only if the source match winner remains unchanged; changing the winner needs a new audited draw version and downstream match reconciliation.");
+          }
+        }
         const action = amendment ? "admin_amendment" : existing.rows[0].status === "completed" ? "frame_result_changed" : outcome === "bye" ? "bye_entered" : "frame_result_entered";
         await client.query("SELECT set_config('breakdish.audit_action', $1, true)", [action]);
         await client.query(
           `UPDATE match_frames SET status = 'completed', outcome_type = $3, winner_side = $4,
-             forfeiting_side = $5, completed_by = $6, completed_at = clock_timestamp(), updated_at = now()
+             forfeiting_side = $5, completed_by = $6,
+             completed_at = CASE WHEN status = 'completed' THEN completed_at ELSE clock_timestamp() END,
+             updated_at = now()
            WHERE match_id = $1 AND frame_number = $2`,
           [match.id, frameNumber, outcome, winnerSide, forfeitingSide, actorId]
         );
@@ -1789,7 +2600,7 @@ export function createMatchStore(database) {
             [match.id, frameNumber, userId, eventType, actorId]
           );
         } else {
-          await client.query("DELETE FROM match_frame_events WHERE match_id = $1 AND frame_number = $2", [match.id, frameNumber]);
+          await deleteFrameEvent(client, match.id, frameNumber, useScopedCorrectionFunctions);
         }
         return matchWithDetails(client, match.id, actorId);
       });
@@ -1827,7 +2638,7 @@ export function createMatchStore(database) {
           [match.id, frameNumber]
         );
         await client.query("SELECT set_config('breakdish.audit_action', 'frame_decoration_changed', true)");
-        await client.query("DELETE FROM match_frame_events WHERE match_id = $1 AND frame_number = $2", [match.id, frameNumber]);
+        await deleteFrameEvent(client, match.id, frameNumber, useScopedCorrectionFunctions);
         return matchWithDetails(client, match.id, actorId);
       });
     },
@@ -1849,8 +2660,11 @@ export function createMatchStore(database) {
         if (match.status === "completed" && !amendment) throw new LeagueStoreError(403, "An administrator amendment is required to change a final result.");
         await client.query("SELECT set_config('breakdish.audit_action', $1, true)", [amendment ? "admin_amendment" : "frame_decoration_changed"]);
         if (!eventType) {
-          await client.query("DELETE FROM match_frame_events WHERE match_id = $1 AND frame_number = $2", [match.id, frameNumber]);
+          await deleteFrameEvent(client, match.id, frameNumber, useScopedCorrectionFunctions);
         } else {
+          if (match.confirmation_mode === "event_organizer_attestation") {
+            await requireEventMatchAchievementPlayer(client, match.id, frameNumber, cleanText(details.userId, "Dish player account ID"));
+          }
           await client.query(
             `INSERT INTO match_frame_events(match_id, frame_number, user_id, event_type, recorded_by)
              VALUES($1,$2,$3,$4,$5)
@@ -1930,6 +2744,34 @@ export function createMatchStore(database) {
         await requireMatchFinalizer(client, match, actorId);
         await client.query("SELECT set_config('breakdish.audit_action', 'match_finalized', true)");
         await client.query("UPDATE matches SET status = 'completed', updated_at = now() WHERE id = $1", [match.id]);
+        if (match.match_type === "tournament_flyer" && match.tournament_event_id) {
+          await client.query("SELECT set_config('breakdish.automatic_match_table_release', 'on', true)");
+          const released = await client.query(
+            `UPDATE tournament_table_assignments
+                SET status='released', released_by=$3, released_at=clock_timestamp(),
+                    release_reason='Match completed; assignment released automatically.'
+              WHERE match_id=$1 AND event_id=$2 AND status='reserved'
+              RETURNING id`,
+            [match.id, match.tournament_event_id, actorId]
+          );
+          if (released.rowCount > 1) {
+            throw new LeagueStoreError(409, "The completed event match has more than one active table assignment.");
+          }
+          await client.query("SELECT set_config('breakdish.automatic_match_table_release', 'off', true)");
+        }
+        if (sharedPhysicalTableReservationsEnabled) {
+          const releasedShared = await client.query(
+            `UPDATE physical_table_reservations
+                SET status='completed',released_by=$2,released_at=clock_timestamp(),
+                    release_reason='Match completed; physical table reservation released automatically.'
+              WHERE match_id=$1 AND status='reserved'
+              RETURNING id`,
+            [match.id, actorId]
+          );
+          if (releasedShared.rowCount > 1) {
+            throw new LeagueStoreError(409, "The completed match has more than one active shared physical-table reservation.");
+          }
+        }
         return matchWithDetails(client, match.id, actorId);
       });
     },
@@ -1990,10 +2832,47 @@ function cleanText(value, label) {
   return value.trim();
 }
 
-async function replaceSnapshotFrames(client, matchId, snapshotId, templateId, templateVersion, name, raceTo, actorId) {
+async function deleteFramePlayers(client, matchId, frameNumber, side, scoped) {
+  if (scoped) {
+    await client.query("SELECT public.breakdish_delete_match_frame_players($1,$2,$3)", [matchId, frameNumber, side]);
+    return;
+  }
+  await client.query(
+    "DELETE FROM match_frame_players WHERE match_id = $1 AND frame_number = $2 AND side = $3",
+    [matchId, frameNumber, side]
+  );
+}
+
+async function requireEventMatchAchievementPlayer(client, matchId, frameNumber, userId) {
+  if (typeof userId !== "string" || !userId.trim()) {
+    invalid("A guest entrant has no registered account for a personal Dish achievement.");
+  }
+  const selected = await client.query(
+    `SELECT 1 FROM match_frame_players
+      WHERE match_id=$1 AND frame_number=$2 AND user_id=$3 AND is_bye=false LIMIT 1`,
+    [matchId, frameNumber, userId]
+  );
+  if (!selected.rows[0]) {
+    throw new LeagueStoreError(409, "A Flyer achievement can only be attributed to a registered player selected for that frame.");
+  }
+}
+
+async function deleteFrameEvent(client, matchId, frameNumber, scoped) {
+  if (scoped) {
+    await client.query("SELECT public.breakdish_delete_match_frame_event($1,$2)", [matchId, frameNumber]);
+    return;
+  }
+  await client.query("DELETE FROM match_frame_events WHERE match_id = $1 AND frame_number = $2", [matchId, frameNumber]);
+}
+
+async function replaceSnapshotFrames(client, matchId, snapshotId, templateId, templateVersion, name, raceTo, actorId, scoped) {
   await client.query("SELECT set_config('breakdish.audit_action', 'format_snapshot_changed', true)");
   await client.query("UPDATE match_format_snapshots SET template_id=$2, template_version=$3, name=$4, race_to=$5 WHERE match_id=$1", [matchId, templateId, templateVersion, name, raceTo]);
-  await client.query("DELETE FROM match_format_snapshot_frames WHERE snapshot_id=$1", [snapshotId]);
+  if (scoped) {
+    await client.query("SELECT public.breakdish_delete_match_snapshot_frames($1,$2)", [matchId, snapshotId]);
+  } else {
+    await client.query("DELETE FROM match_format_snapshot_frames WHERE snapshot_id=$1", [snapshotId]);
+  }
   const copied = await client.query(
     `INSERT INTO match_format_snapshot_frames(snapshot_id, frame_number, frame_type)
      SELECT $1, frame_number, frame_type FROM league_match_format_template_frames

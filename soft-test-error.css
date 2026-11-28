@@ -1,0 +1,30 @@
+.breakdish-test-error-banner {
+  position: fixed;
+  z-index: 10000;
+  inset-inline: max(14px, calc((100vw - 720px) / 2));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  max-height: min(56vh, 440px);
+  overflow: auto;
+  padding: clamp(16px, 3vw, 23px);
+  border: 1px solid #4daeff;
+  border-top: 3px solid #4daeff;
+  border-radius: 5px;
+  color: #f2f6fb;
+  background: linear-gradient(145deg, #0d1d31f7, #050b14fa);
+  box-shadow: 0 16px 54px #000b, 0 0 28px #1489f633;
+  font: 500 14px/1.55 "Segoe UI", Arial, sans-serif;
+}
+.breakdish-test-error-banner h2 { margin: 0 0 7px; color: #a7d8ff; font-size: clamp(17px, 3.4vw, 22px); line-height: 1.25; }
+.breakdish-test-error-banner p { margin: 6px 0; overflow-wrap: anywhere; }
+.breakdish-test-error-message { color: #fff; }
+.breakdish-test-error-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+.breakdish-test-error-actions button { min-height: 44px; padding: 8px 15px; border: 1px solid #75c7ff; border-radius: 3px; color: #081321; background: linear-gradient(130deg, #a0d8ff, #4daeff); font: 750 13px/1.2 "Segoe UI", Arial, sans-serif; cursor: pointer; }
+.breakdish-test-error-actions button:last-of-type { border-color: #8595a8; color: #f2f6fb; background: #162335; }
+.breakdish-test-error-actions button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.breakdish-test-error-actions [data-error-copy-status] { color: #b7c8db; font-size: 12px; }
+@media (max-width: 600px) {
+  .breakdish-test-error-banner { inset-inline: 10px; bottom: max(10px, env(safe-area-inset-bottom)); max-height: min(72svh, 560px); padding: 15px; font-size: 14px; }
+  .breakdish-test-error-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .breakdish-test-error-actions button { width: 100%; }
+  .breakdish-test-error-actions [data-error-copy-status] { grid-column: 1 / -1; }
+}
