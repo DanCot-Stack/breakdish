@@ -1,0 +1,53 @@
+# INACTIVE CANDIDATE. Copy byte-for-byte to .github/workflows only after owner approval.
+# Source-only commissioning uses no database service, credentials, deployment or artifact upload.
+name: BREAK DISH source regression
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: breakdish-source-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-regression:
+    name: Database-free source regression
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/ci-development-commissioning-2026-11-26'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Select the supported Node runtime
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.11.1
+          package-manager-cache: false
+
+      - name: Install pinned pnpm from its verified standalone release
+        uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+        with:
+          version: 11.25.0
+          install: false
+          cache: false
+
+      - name: Verify exact Node runtime and API engine range
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("api/package.json","utf8")); if (process.version !== "v24.11.1" || p.engines?.node !== ">=22.12.0 <25.0.0") process.exit(1); console.log("nodeRuntimeVerified=true apiEngineRangeVerified=true");'
+          test "$(pnpm --version)" = "11.25.0"
+
+      - name: Install frozen API dependencies without lifecycle scripts
+        shell: bash
+        run: pnpm --dir api install --frozen-lockfile --ignore-scripts
+
+      - name: Run the reviewed database-free source manifest
+        shell: bash
+        run: node tools/ci-candidate/run-source-regression.mjs
