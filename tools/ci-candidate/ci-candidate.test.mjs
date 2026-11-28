@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +14,12 @@ import {
 import {
   approvedCiBranch,
   isApprovedCiContext,
+  isSafeTlsLoopbackTarget,
+  isVerifiedPostgres16Build,
   isExactMigrationRunnerCompatibilityPass,
   migrationExecutorShapeIsSafe,
-  parseExactTapSummary
+  parseExactTapSummary,
+  summarizePostgresClusterInventory
 } from "./run-event-engine-postgres.mjs";
 import { canonicalPublicationBytes, sha256CanonicalPublicationContent } from "./publication-integrity.mjs";
 
@@ -112,6 +114,8 @@ test("canonical publication hashing normalizes only CRLF text while keeping bina
   const lf = Buffer.from("line one\nline two\n", "utf8");
   const crlf = Buffer.from("line one\r\nline two\r\n", "utf8");
   assert.equal(sha256CanonicalPublicationContent("sample.mjs", lf), sha256CanonicalPublicationContent("sample.mjs", crlf));
+  assert.equal(canonicalPublicationBytes(".gitignore", crlf).toString("utf8"), lf.toString("utf8"));
+  assert.equal(sha256CanonicalPublicationContent(".gitignore", lf), sha256CanonicalPublicationContent(".gitignore", crlf));
   assert.deepEqual(canonicalPublicationBytes("image.png", Buffer.from([0x00, 0x0d, 0x0a, 0xff])),
     Buffer.from([0x00, 0x0d, 0x0a, 0xff]));
   assert.notEqual(sha256CanonicalPublicationContent("image.png", Buffer.from([0x00, 0x0d, 0x0a, 0xff])),
@@ -147,8 +151,9 @@ test("PostgreSQL acceptance candidate remains inactive and uses a manual, read-o
   assert.match(workflow, /runs-on:\s*ubuntu-24\.04/u);
   assert.match(workflow, /timeout-minutes:\s*55/u);
   assert.match(workflow, /github\.ref == 'refs\/heads\/codex\/ci-development-commissioning-2026-11-26'/u);
-  assert.match(workflow, /postgresql16-runner\.sh/u);
+  assert.match(workflow, /Verify preinstalled PostgreSQL 16 binaries and isolated runner state/u);
   assert.match(workflow, /bash -n tools\/ci-candidate\/install-postgresql16-runner\.sh/u);
+  assert.match(workflow, /run: bash tools\/ci-candidate\/install-postgresql16-runner\.sh/u);
   assert.match(workflow, /run-event-engine-postgres\.mjs/u);
   assert.doesNotMatch(workflow, /secrets\.|DATABASE_URL:|RENDER|upload-artifact|actions\/cache/u);
   assert.doesNotMatch(workflow, /^\s*services:|^\s*postgres:/mu);
@@ -164,13 +169,58 @@ test("the runner-local PostgreSQL method matches the owner-accepted commissionin
   assert.match(workflow, /INACTIVE CANDIDATE/u);
 });
 
-test("PostgreSQL installer refuses unreadable process identity before package changes", async () => {
+test("legacy PostgreSQL installer path is a read-only verifier shim", async () => {
   const installer = await readFile(new URL("./install-postgresql16-runner.sh", import.meta.url), "utf8");
-  assert.match(installer, /if ! IFS= read -r comm <"\$proc\/comm" 2>\/dev\/null/u);
-  assert.match(installer, /preexisting-process-identity-unreadable/u);
-  assert.match(installer, /require_no_postgres_process \|\| exit 1/u);
-  assert.match(installer, /unexpected-or-uninspectable-postgresql-process/u);
-  assert.doesNotMatch(installer, /IFS= read -r comm <"\$proc\/comm" 2>\/dev\/null \|\| true/u);
+  assert.match(installer, /read-only verifier/u);
+  assert.match(installer, /--verify-postgresql16-runner/u);
+  assert.doesNotMatch(installer, /apt-get|debconf|sudo|policy-rc\.d|systemctl|pg_ctlcluster|pg_ctl.*stop|kill -9|pkill/u);
+});
+
+test("existing PostgreSQL clusters are accepted only when their inventory is unambiguous and down", () => {
+  assert.deepEqual(summarizePostgresClusterInventory(""), { valid: true, count: 0, activeCount: 0 });
+  assert.deepEqual(summarizePostgresClusterInventory(
+    "16 main 5432 down postgres /var/lib/postgresql/16/main /var/log/postgresql/postgresql-16-main.log\n"
+  ), { valid: true, count: 1, activeCount: 0 });
+  assert.deepEqual(summarizePostgresClusterInventory([
+    "15 main 5432 down postgres /var/lib/postgresql/15/main /var/log/postgresql/postgresql-15-main.log",
+    "16 main 5433 down postgres /var/lib/postgresql/16/main /var/log/postgresql/postgresql-16-main.log"
+  ].join("\n")), { valid: true, count: 2, activeCount: 0 });
+  assert.equal(summarizePostgresClusterInventory(
+    "16 main 5432 online postgres /var/lib/postgresql/16/main /var/log/postgresql/postgresql-16-main.log"
+  ).activeCount, 1);
+  assert.equal(summarizePostgresClusterInventory("16 main unknown online").valid, false);
+  assert.equal(summarizePostgresClusterInventory("16 main 5432 starting postgres /var/lib/pg /var/log/pg.log").valid, false);
+});
+
+test("preinstalled server and client must be package-verified matching PostgreSQL 16 builds", () => {
+  const server = "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)";
+  const client = "psql (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)";
+  const installed = "installed|16.16-0ubuntu0.24.04.1";
+  assert.equal(isVerifiedPostgres16Build(server, client, installed, installed), true);
+  assert.equal(isVerifiedPostgres16Build(server, client.replace("16.16", "16.15"), installed, installed), false);
+  assert.equal(isVerifiedPostgres16Build(server, client, "unpacked|16.16-0ubuntu0.24.04.1", installed), false);
+  assert.equal(isVerifiedPostgres16Build(server, client, installed, "installed|16.16-0ubuntu0.24.04.2"), false);
+  assert.equal(isVerifiedPostgres16Build(server.replace("Ubuntu ", "Debian "), client, installed, installed), false);
+});
+
+test("PostgreSQL TLS target rejects remote, plaintext, duplicate and ambiguous endpoints", () => {
+  const safe = "postgresql://test_role@127.0.0.1:54321/test_db?sslmode=verify-full&sslrootcert=%2Ftmp%2Ftest-ca.crt";
+  assert.equal(isSafeTlsLoopbackTarget(safe), true);
+  assert.equal(isSafeTlsLoopbackTarget(safe.replace("127.0.0.1", "db.example.test")), false);
+  assert.equal(isSafeTlsLoopbackTarget(safe.replace("verify-full", "disable")), false);
+  assert.equal(isSafeTlsLoopbackTarget(safe + "&sslmode=disable"), false);
+  assert.equal(isSafeTlsLoopbackTarget(safe.replace(":54321", "")), false);
+  assert.equal(isSafeTlsLoopbackTarget(safe.replace("postgresql://test_role@", "postgresql://test_role:secret@")), false);
+});
+
+test("PostgreSQL runner continues to use a fresh runner-temp instance and only run-owned cleanup", async () => {
+  const harness = await readFile(new URL("./run-event-engine-postgres.mjs", import.meta.url), "utf8");
+  assert.match(harness, /mkdtemp\(path\.join\(runnerTemp/u);
+  assert.match(harness, /const dataDirectory = path\.join\(runRoot, "data"\)/u);
+  assert.match(harness, /path\.dirname\(await realpath\(runRoot\).*===runnerTemp/u);
+  assert.match(harness, /if \(\(!postgresStartAttempted\|\|stopVerified\)&&cleanupIdentity\)/u);
+  assert.match(harness, /await rm\(runRoot,\{recursive:true,force:false\}\)/u);
+  assert.doesNotMatch(harness, /\/var\/lib\/postgresql\/16\/main/u);
 });
 
 test("Linux PostgreSQL harness fails closed outside the exact hosted manual development branch", () => {
@@ -201,9 +251,6 @@ test("Linux PostgreSQL harness fails closed outside the exact hosted manual deve
 test("Linux PostgreSQL source contract binds a fresh TLS loopback instance and exact 001–025 acceptance", async () => {
   const harness = await readFile(new URL("./run-event-engine-postgres.mjs", import.meta.url), "utf8");
   const installer = await readFile(new URL("./install-postgresql16-runner.sh", import.meta.url), "utf8");
-  const expectedInstallerHash = "c2bcd9decf63ff2c0d9f473f38bc3607900530aad80f99139855d56678456230";
-  assert.equal(createHash("sha256").update("#!/bin/sh\nexit 101\n").digest("hex"), expectedInstallerHash);
-  assert.ok(installer.includes(expectedInstallerHash), "Temporary system service policy cleanup is content-bound.");
   for (const required of [
     "breakdish_event_engine_025_test", "breakdish_event_engine_m020_rollback_test",
     "breakdish_migration_plain_test", "breakdish_migration_tls_test",
@@ -229,11 +276,15 @@ test("Linux PostgreSQL source contract binds a fresh TLS loopback instance and e
   ]) assert.ok(harness.includes(required), `Expected source contract token: ${required}`);
   assert.doesNotMatch(harness, /runMigration\(\{url:databaseUrl,password,args:\["up","5"\],apiDatabaseRole:null\}\)/,
     "The 021–025 migration tail must not bypass its executor preflights as postgres.");
-  assert.match(installer, /16\.15-0ubuntu0\.24\.04\.1/u);
-  assert.match(installer, /postgresql-common\/create_main_cluster boolean false/u);
-  assert.match(installer, /preexisting-postgresql-process/u);
-  assert.match(installer, /policy-file-identity-mismatch/u);
-  assert.match(installer, /defaultClusterCreated=false/u);
+  assert.match(harness, /pg_lsclusters/u);
+  assert.match(harness, /dpkg-query/u);
+  assert.match(harness, /dpkg.*--verify/u);
+  assert.match(harness, /runner-preflight-preexisting-cluster-active/u);
+  assert.match(harness, /preexisting-process-identity-unreadable/u);
+  assert.match(installer, /--verify-postgresql16-runner/u);
+  assert.doesNotMatch(installer, /apt-get|debconf|sudo|policy-rc\.d|pg_ctl.*stop|systemctl|pg_ctlcluster/u);
+  assert.match(harness, /isSafeTlsLoopbackTarget\(connectionString\)/u);
+  assert.match(harness, /isVerifiedPostgres16Build\(serverVersion\.stdout, clientVersion\.stdout, serverPackage, clientPackage\)/u);
   assert.doesNotMatch(harness, /render\.com|DATABASE_URL.*render|process\.env\.RENDER/u);
   assert.doesNotMatch(installer, /DROP DATABASE|pg_ctl.*stop|kill -9|pkill/u);
 });
@@ -287,12 +338,14 @@ test("Migration 021–025 executor evidence is fail-closed and excludes superuse
   assert.equal(migrationExecutorShapeIsSafe(null), false);
 });
 
-test("Gate 2 historical manifest and Gate 3 correction overlay are complete and cross-platform hash verified", async () => {
+test("Gate 2 and Gate 3 history plus the current Gate 4 runner overlay are cross-platform hash verified", async () => {
   const manifest = await readFile(new URL("./publication-manifest.md", import.meta.url), "utf8");
   const hashFile = await readFile(new URL("./publication-sha256-2026-11-27.txt", import.meta.url), "utf8");
   const baseCanonicalHashFile = await readFile(new URL("./publication-sha256-gate2-canonical-2026-11-28.txt", import.meta.url), "utf8");
   const correctionManifest = await readFile(new URL("./publication-manifest-gate3-correction-2026-11-28.md", import.meta.url), "utf8");
   const correctionHashFile = await readFile(new URL("./publication-sha256-gate3-correction-2026-11-28.txt", import.meta.url), "utf8");
+  const runnerCorrectionManifest = await readFile(new URL("./publication-manifest-gate4-runner-correction-2026-11-28.md", import.meta.url), "utf8");
+  const runnerCorrectionHashFile = await readFile(new URL("./publication-sha256-gate4-runner-correction-2026-11-28.txt", import.meta.url), "utf8");
   const rows = manifest.split(/\r?\n/u).filter((line) => /^\|\s*\d+\s*\|/u.test(line)).map((line) => {
     const columns = line.split("|").map((column) => column.trim());
     return {
@@ -364,20 +417,57 @@ test("Gate 2 historical manifest and Gate 3 correction overlay are complete and 
     .filter((projectPath) => projectPath !== "tools/ci-candidate/publication-sha256-gate3-correction-2026-11-28.txt"),
   "Correction hashes cover every listed overlay file except the digest file itself.");
 
+  const runnerCorrectionRows = runnerCorrectionManifest.split(/\r?\n/u)
+    .filter((line) => /^\|\s*\d+\s*\|/u.test(line)).map((line) => {
+      const columns = line.split("|").map((column) => column.trim());
+      return {
+        number: Number(columns[1]),
+        projectPath: columns[2].replace(/^<code>|<\/code>$/gu, ""),
+        change: columns[3],
+        purpose: columns[4]
+      };
+    });
+  const runnerCorrectionPaths = [
+    ".github/workflows/breakdish-event-engine-postgres.yml",
+    "tools/ci-candidate/event-engine-postgres.yml.inactive",
+    "tools/ci-candidate/install-postgresql16-runner.sh",
+    "tools/ci-candidate/run-event-engine-postgres.mjs",
+    "tools/ci-candidate/ci-candidate.test.mjs",
+    "tools/ci-candidate/publication-integrity.mjs",
+    "tools/ci-candidate/publication-manifest-gate4-runner-correction-2026-11-28.md",
+    "tools/ci-candidate/publication-sha256-gate4-runner-correction-2026-11-28.txt"
+  ];
+  assert.deepEqual(runnerCorrectionRows.map((row) => row.projectPath), runnerCorrectionPaths,
+    "The current runner-fix overlay contains only its exact reviewed source, test and integrity files.");
+  assert.deepEqual(runnerCorrectionRows.map((row) => row.number),
+    runnerCorrectionRows.map((_row, index) => index + 1));
+  assert.equal(new Set(runnerCorrectionRows.map((row) => row.projectPath)).size, runnerCorrectionRows.length);
+  const runnerCorrectionHashes = parseHashList(runnerCorrectionHashFile);
+  assert.deepEqual(runnerCorrectionHashes.map((row) => row.projectPath),
+    runnerCorrectionPaths.filter((projectPath) =>
+      projectPath !== "tools/ci-candidate/publication-sha256-gate4-runner-correction-2026-11-28.txt"),
+    "The Gate 4 digest covers every overlay file except its own digest list.");
+
   const root = path.resolve(candidateDirectory, "../..");
   const ownerProfilePath = /[A-Z]:\\Users\\(?!test(?:er)?(?:-user)?\\|example\\|placeholder\\|\$[A-Z_]+\\)[^\\\s"']+/iu;
   const correctionPathSet = new Set(correctionRows.map((row) => row.projectPath));
-  const baseHashMap = new Map(baseCanonicalHashes.map((row) => [row.projectPath, row.sha256]));
-  const correctionHashMap = new Map(correctionHashes.map((row) => [row.projectPath, row.sha256]));
-  for (const item of [...baseCanonicalHashes.filter((row) => !correctionPathSet.has(row.projectPath)), ...correctionHashes]) {
-    const absolute = path.resolve(root, item.projectPath);
+  const runnerCorrectionPathSet = new Set(runnerCorrectionRows.map((row) => row.projectPath));
+  const expectedCurrentHashes = new Map([
+    ...baseCanonicalHashes.filter((row) =>
+      !correctionPathSet.has(row.projectPath) && !runnerCorrectionPathSet.has(row.projectPath))
+      .map((row) => [row.projectPath, row.sha256]),
+    ...correctionHashes.filter((row) => !runnerCorrectionPathSet.has(row.projectPath))
+      .map((row) => [row.projectPath, row.sha256]),
+    ...runnerCorrectionHashes.map((row) => [row.projectPath, row.sha256])
+  ]);
+  for (const [projectPath, expected] of expectedCurrentHashes) {
+    const absolute = path.resolve(root, projectPath);
     assert.ok(absolute.startsWith(`${root}${path.sep}`), "Manifest paths must stay within the project.");
     const contents = await readFile(absolute);
     if (!contents.includes(0)) {
       assert.doesNotMatch(contents.toString("utf8"), ownerProfilePath,
-        `The public CI closure must not disclose a workstation user-profile path: ${item.projectPath}`);
+        `The public CI closure must not disclose a workstation user-profile path: ${projectPath}`);
     }
-    const expected = correctionHashMap.get(item.projectPath) ?? baseHashMap.get(item.projectPath);
-    assert.equal(sha256CanonicalPublicationContent(item.projectPath, contents), expected, item.projectPath);
+    assert.equal(sha256CanonicalPublicationContent(projectPath, contents), expected, projectPath);
   }
 });

@@ -56,6 +56,56 @@ export function parseExactTapSummary(output) {
   return result;
 }
 
+export function summarizePostgresClusterInventory(output) {
+  if (typeof output !== "string") return { valid: false, count: 0, activeCount: 0 };
+  const lines = output.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+  let activeCount = 0;
+  for (const line of lines) {
+    const fields = line.split(/\s+/u);
+    if (fields.length !== 7 || !/^\d+$/u.test(fields[0]) || !fields[1] ||
+        !/^\d+$/u.test(fields[2]) || Number(fields[2]) < 1 || Number(fields[2]) > 65535 ||
+        !["online", "down"].includes(fields[3]) || !fields[4] || !fields[5] || !fields[6]) {
+      return { valid: false, count: lines.length, activeCount };
+    }
+    if (fields[3] === "online") activeCount += 1;
+  }
+  return { valid: true, count: lines.length, activeCount };
+}
+
+export function isVerifiedPostgres16Build(serverOutput, clientOutput, serverPackageInfo, clientPackageInfo) {
+  const server = String(serverOutput).trim().match(/^postgres \(PostgreSQL\) (16\.\d+) \(Ubuntu (16\.\d+-0ubuntu0\.24\.04\.\d+)\)$/u);
+  const client = String(clientOutput).trim().match(/^psql \(PostgreSQL\) (16\.\d+) \(Ubuntu (16\.\d+-0ubuntu0\.24\.04\.\d+)\)$/u);
+  const parsePackage = (info) => {
+    const fields = String(info).trim().split("|");
+    return fields.length === 2 && fields[0] === "installed" &&
+      /^16\.\d+-0ubuntu0\.24\.04\.\d+$/u.test(fields[1]) ? fields[1] : null;
+  };
+  const serverPackage = parsePackage(serverPackageInfo);
+  const clientPackage = parsePackage(clientPackageInfo);
+  return Boolean(server && client && serverPackage && clientPackage &&
+    serverPackage === clientPackage && server[1] === client[1] &&
+    server[2] === serverPackage && client[2] === clientPackage);
+}
+
+export function isSafeTlsLoopbackTarget(connectionString) {
+  try {
+    const target = new URL(connectionString);
+    const keys = [...target.searchParams.keys()].sort();
+    return ["postgres:", "postgresql:"].includes(target.protocol) &&
+      target.hostname === "127.0.0.1" && Number.isInteger(Number(target.port)) &&
+      Number(target.port) >= 1 && Number(target.port) <= 65535 &&
+      target.username.length > 0 && target.password === "" &&
+      target.pathname.length > 1 && !target.hash &&
+      keys.join(",") === "sslmode,sslrootcert" &&
+      target.searchParams.getAll("sslmode").length === 1 &&
+      target.searchParams.get("sslmode") === "verify-full" &&
+      target.searchParams.getAll("sslrootcert").length === 1 &&
+      target.searchParams.get("sslrootcert").startsWith("/");
+  } catch {
+    return false;
+  }
+}
+
 function safeOutputTail(value, limit = 128_000) {
   return String(value).slice(-limit);
 }
@@ -133,12 +183,11 @@ function migrationCompatibilityUrl(databaseName, port) {
 }
 
 async function connect(pg, connectionString, password) {
+  assert(isSafeTlsLoopbackTarget(connectionString), "tls-target-configuration");
   const target = new URL(connectionString);
   const caPath = target.searchParams.get("sslrootcert");
   const ca = caPath ? await readFile(caPath, "utf8") : "";
-  assert(["postgres:","postgresql:"].includes(target.protocol) && target.hostname === "127.0.0.1" &&
-    target.searchParams.get("sslmode") === "verify-full" && ca.length > 0,
-  "tls-target-configuration");
+  assert(ca.length > 0, "tls-target-ca-present");
   const client = new pg.Client({
     connectionString, password, connectionTimeoutMillis: 5_000,
     query_timeout: 8_000, statement_timeout: 8_000,
@@ -196,6 +245,69 @@ async function assertNoPostgresBeforeStart() {
   const tcp6 = await readFile("/proc/net/tcp6", "utf8");
   const listeners = [...tcp.split("\n"), ...tcp6.split("\n")].filter((line) => /\s0A\s/u.test(line));
   assert(!listeners.some((line) => /:1538\s/u.test(line)), "postgres-default-port-unclaimed");
+}
+
+async function verifyPostgres16Runner() {
+  assert(isApprovedCiContext(), "approved-github-workflow-dispatch-context");
+  const probeEnvironment = { PATH: "/usr/bin:/bin", LC_ALL: "C" };
+
+  const inventoryResult = await run("/usr/bin/pg_lsclusters", ["--no-header"], {
+    label: "postgres-cluster-inventory", timeoutMs: 3_000, env: probeEnvironment
+  });
+  assert(inventoryResult.code === 0, "runner-preflight-cluster-inventory-command");
+  const inventory = summarizePostgresClusterInventory(inventoryResult.stdout);
+  assert(inventory.valid, "runner-preflight-cluster-inventory-ambiguous");
+  assert(inventory.activeCount === 0, "runner-preflight-preexisting-cluster-active");
+  await assertNoPostgresBeforeStart();
+
+  const packageInfo = async (name) => {
+    const format = "-f=" + "$" + "{db:Status-Status}|$" + "{Version}";
+    const result = await run("/usr/bin/dpkg-query", ["-W", format, name], {
+      label: "postgres-package-state", timeoutMs: 3_000, env: probeEnvironment
+    });
+    assert(result.code === 0, "runner-preflight-package-state");
+    return result.stdout.trim();
+  };
+  const serverPackage = await packageInfo("postgresql-16");
+  const clientPackage = await packageInfo("postgresql-client-16");
+
+  const binaries = [
+    ["initdb", "postgresql-16"],
+    ["pg_ctl", "postgresql-16"],
+    ["postgres", "postgresql-16"],
+    ["psql", "postgresql-client-16"]
+  ];
+  for (const [name, packageName] of binaries) {
+    const file = path.join(pgBin, name);
+    const info = await lstat(file);
+    assert(info.isFile() && !info.isSymbolicLink() && info.uid === 0 &&
+      (info.mode & 0o111) !== 0 && (info.mode & 0o022) === 0,
+      "runner-preflight-binary-" + name);
+    const owner = await run("/usr/bin/dpkg-query", ["-S", "--", file], {
+      label: "postgres-binary-package-owner", timeoutMs: 3_000, env: probeEnvironment
+    });
+    assert(owner.code === 0 && owner.stdout.trim() === packageName + ": " + file,
+      "runner-preflight-package-owner-" + name);
+  }
+
+  const integrity = await run("/usr/bin/dpkg", ["--verify", "postgresql-16", "postgresql-client-16"], {
+    label: "postgres-package-integrity", timeoutMs: 10_000, env: probeEnvironment
+  });
+  assert(integrity.code === 0 && integrity.stdout.trim() === "" && integrity.stderr.trim() === "",
+    "runner-preflight-package-integrity");
+
+  const serverVersion = await run(path.join(pgBin, "postgres"), ["--version"], {
+    label: "postgres-server-version", timeoutMs: 3_000, env: probeEnvironment
+  });
+  const clientVersion = await run(path.join(pgBin, "psql"), ["--version"], {
+    label: "postgres-client-version", timeoutMs: 3_000, env: probeEnvironment
+  });
+  assert(serverVersion.code === 0 && clientVersion.code === 0 &&
+    isVerifiedPostgres16Build(serverVersion.stdout, clientVersion.stdout, serverPackage, clientPackage),
+    "runner-preflight-postgresql16-build");
+
+  console.log("postgresRunnerPreflight=verified postgresMajor=16 preexistingClusterDetected=" +
+    (inventory.count > 0) + " preexistingClustersInactive=true binariesVerified=true processIdentityClear=true");
 }
 
 function parseProcStat(text) {
@@ -623,14 +735,7 @@ async function runPostgresAcceptance() {
     "runner-temp-path-present");
   assert(process.getuid() !== 0, "non-root-postgres-runner-user");
   await migrationFilesMatch();
-  await assertNoPostgresBeforeStart();
-  for (const file of ["initdb", "pg_ctl", "postgres", "psql"]) {
-    const info = await lstat(path.join(pgBin, file));
-    assert(info.isFile() && !info.isSymbolicLink(), `pinned-pg-binary-${file}`);
-  }
-  const version = await run(path.join(pgBin,"postgres"), ["--version"], { label: "postgres-version", timeoutMs: 3_000 });
-  assert(version.code === 0 && /PostgreSQL\) 16\.15 \(Ubuntu 16\.15-0ubuntu0\.24\.04\.1\)$/u.test(version.stdout.trim()),
-    "pinned-postgresql-build");
+  await verifyPostgres16Runner();
 
   const runId = process.env.GITHUB_RUN_ID;
   const attempt = process.env.GITHUB_RUN_ATTEMPT;
@@ -940,7 +1045,12 @@ async function runPostgresAcceptance() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
-  runPostgresAcceptance().catch((error) => {
+  const operation = process.argv.length === 3 && process.argv[2] === "--verify-postgresql16-runner"
+    ? verifyPostgres16Runner()
+    : process.argv.length === 2
+      ? runPostgresAcceptance()
+      : Promise.reject(new Error("acceptance-gate-failed:unsupported-runner-mode"));
+  operation.catch((error) => {
     const stage = typeof error?.message === "string" && /^[-a-z0-9:]+$/u.test(error.message)
       ? error.message : "acceptance-failed:internal-or-command-error";
     console.error(JSON.stringify({status:"fail",failureStage:stage,productionConnectionUsed:false}));

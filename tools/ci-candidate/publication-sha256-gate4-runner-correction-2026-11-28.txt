@@ -1,0 +1,7 @@
+d3f70276c0e0e6076fe74d26a8bd63bc89e9c2cca17efe2a9892f22876839400  .github/workflows/breakdish-event-engine-postgres.yml
+d3f70276c0e0e6076fe74d26a8bd63bc89e9c2cca17efe2a9892f22876839400  tools/ci-candidate/event-engine-postgres.yml.inactive
+c488654bc28d23171aebfd91445f388ecedf1d6a3e0f68d575b0d8b6acef826a  tools/ci-candidate/install-postgresql16-runner.sh
+37bb50642aeabaddd0bb188cbddf305b51681010703d10c8e2e86f7b30bb772b  tools/ci-candidate/run-event-engine-postgres.mjs
+1482cb4bce45ecccb3ee3812f6a80d46facbf980127a8e7c118439e2a79ed529  tools/ci-candidate/ci-candidate.test.mjs
+c91a3052ee333f37c3986d9498cbaad89e006aca1bd34fe451862d592c561488  tools/ci-candidate/publication-integrity.mjs
+2b8b5faeb96a1355bfead4eebdd04b05820fee9ffc2bc174d41322e99407e07c  tools/ci-candidate/publication-manifest-gate4-runner-correction-2026-11-28.md

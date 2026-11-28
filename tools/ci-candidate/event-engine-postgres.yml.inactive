@@ -41,11 +41,11 @@ jobs:
         shell: bash
         run: pnpm --dir api install --frozen-lockfile --ignore-scripts
 
-      - name: Syntax-check the PostgreSQL installer before any system package change
+      - name: Syntax-check the read-only PostgreSQL runner verifier
         shell: bash
         run: bash -n tools/ci-candidate/install-postgresql16-runner.sh
 
-      - name: Install pinned PostgreSQL 16 server and client without creating a service cluster
+      - name: Verify preinstalled PostgreSQL 16 binaries and isolated runner state
         shell: bash
         run: bash tools/ci-candidate/install-postgresql16-runner.sh
 

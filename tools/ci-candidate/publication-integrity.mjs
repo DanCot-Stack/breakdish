@@ -5,10 +5,14 @@ const normalizedTextExtensions = new Set([
   ".cjs", ".css", ".csv", ".html", ".js", ".json", ".md", ".mjs", ".ps1", ".psm1",
   ".draft", ".example", ".inactive", ".py", ".sh", ".sql", ".svg", ".toml", ".tsv", ".txt", ".xml", ".yaml", ".yml"
 ]);
+const normalizedTextBasenames = new Set([".gitignore"]);
 
 export function canonicalPublicationBytes(projectPath, input) {
   const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input);
-  if (!normalizedTextExtensions.has(path.posix.extname(String(projectPath)).toLowerCase())) return Buffer.from(bytes);
+  const normalizedPath = String(projectPath).toLowerCase();
+  const normalizedText = normalizedTextExtensions.has(path.posix.extname(normalizedPath)) ||
+    normalizedTextBasenames.has(path.posix.basename(normalizedPath));
+  if (!normalizedText) return Buffer.from(bytes);
 
   const normalized = Buffer.allocUnsafe(bytes.length);
   let outputLength = 0;
