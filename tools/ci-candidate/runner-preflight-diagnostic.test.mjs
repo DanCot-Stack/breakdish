@@ -10,11 +10,12 @@ import {
   parsePackageState,
   parsePostgresVersion,
   summarizeListeners,
-  diagnosticCommandIsAllowed
+  diagnosticCommandIsAllowed,
+  unexpectedFailureReport
 } from "./runner-preflight-diagnostic.mjs";
 
-const baseCommit = "3b4febe55fda3c692850d38a993ee23dce657f8c";
-const baseTree = "47e38f9757a524dd26a18c57a6f5e590242273c1";
+const baseCommit = "1be017534f9ae34d974bb120453de58269f7adbb";
+const baseTree = "bc1c7d92190aa0af990077d1b6ac97cf327fdd25";
 const candidateCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const version = "16.16-0ubuntu0.24.04.1";
 const expectedChangedPaths = [
@@ -131,6 +132,35 @@ test("package state and tool versions require matching, verified Ubuntu PostgreS
   assert.equal(parsePostgresVersion(`initdb (PostgreSQL) 16.16 (Ubuntu ${version})`, version).valid, true);
   assert.equal(parsePostgresVersion("initdb (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.2)", version).valid, false);
   assert.equal(parsePostgresVersion("initdb (PostgreSQL) 17.1", version).valid, false);
+});
+
+test("unexpected assembly ReferenceErrors report only sanitized source coordinates", () => {
+  const failure = new ReferenceError("private path /home/runner/work/breakdish/secret-value is not defined");
+  failure.stack = "ReferenceError: private path /home/runner/work/breakdish/secret-value is not defined\n    at assemble (file:///home/runner/work/breakdish/breakdish/tools/ci-candidate/runner-preflight-diagnostic.mjs:522:19)";
+  const report = unexpectedFailureReport(failure, "preflight-result-assembly");
+
+  assert.equal(report.failureStage, "preflight-result-assembly");
+  assert.equal(report.failureType, "ReferenceError");
+  assert.equal(report.failureCode, null);
+  assert.equal(report.failureLine, 522);
+  assert.equal(report.failureColumn, 19);
+  assert.equal(report.diagnosticCompleted, false);
+  assert.equal(report.allIndependentChecksCollected, false);
+  assert.equal(report.productionConnectionUsed, false);
+  assert.equal(report.databaseAcceptanceInvoked, false);
+  assert.equal(report.databaseConnectionAttempted, false);
+  assert.equal(report.databaseInitialized, false);
+  assert.equal(report.postgresStarted, false);
+  assert.equal(report.migrationsExecuted, false);
+  const serialized = JSON.stringify(report);
+  assert.doesNotMatch(serialized, /private path|runner\/work|secret-value|breakdish\.mjs/u);
+});
+
+test("unexpected failures without a trustworthy source frame retain null coordinates", () => {
+  const report = unexpectedFailureReport({ name: "ReferenceError", message: "sensitive", stack: "ReferenceError: sensitive" }, "preflight-result-assembly");
+  assert.equal(report.failureLine, null);
+  assert.equal(report.failureColumn, null);
+  assert.doesNotMatch(JSON.stringify(report), /sensitive/u);
 });
 
 test("port summary checks default and inventory ports without emitting addresses", () => {

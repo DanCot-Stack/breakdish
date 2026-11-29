@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 const execFile = promisify(execFileCallback);
 const scriptPath = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(scriptPath), "../..");
-const baselineCommit = "3b4febe55fda3c692850d38a993ee23dce657f8c";
-const baselineTree = "47e38f9757a524dd26a18c57a6f5e590242273c1";
+const baselineCommit = "1be017534f9ae34d974bb120453de58269f7adbb";
+const baselineTree = "bc1c7d92190aa0af990077d1b6ac97cf327fdd25";
 const approvedBranch = "codex/ci-development-commissioning-2026-11-26";
 const manifestPath = "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json";
 const expectedPaths = [
@@ -31,6 +31,20 @@ const allowedFailureCodes = new Set([
   "ENOTDIR", "EPERM", "ETIMEDOUT", "ENAMETOOLONG", "ERR_INVALID_ARG_TYPE", "ERR_OUT_OF_RANGE",
   "ERR_MODULE_NOT_FOUND", "ERR_INVALID_URL"
 ]);
+
+function sanitizedFailureLocation(error) {
+  if (typeof error?.stack !== "string") return { line: null, column: null };
+  for (const frame of error.stack.split(/\r?\n/u).slice(1)) {
+    const match = frame.match(/:(\d+):(\d+)\)?\s*$/u);
+    if (!match) continue;
+    const line = Number(match[1]);
+    const column = Number(match[2]);
+    if (Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(column) && column > 0) {
+      return { line, column };
+    }
+  }
+  return { line: null, column: null };
+}
 const binaryDefinitions = Object.freeze({
   initdb: { package: "postgresql-16", metadataOnly: true },
   pg_ctl: { package: "postgresql-16", args: ["--version"], helpArgs: ["--help"], required: ["start", "stop", "-D", "-o", "-w", "-t"] },
@@ -61,6 +75,7 @@ class DiagnosticStageFailure extends Error {
     this.stage = allowedFailureStages.has(stage) ? stage : "preflight-result-assembly";
     this.failureType = allowedFailureTypes.has(cause?.name) ? cause.name : "Error";
     this.failureCode = allowedFailureCodes.has(cause?.code) ? cause.code : null;
+    Object.assign(this, sanitizedFailureLocation(cause));
   }
 }
 
@@ -73,7 +88,7 @@ async function atDiagnosticStage(stage, operation) {
   }
 }
 
-function unexpectedFailureReport(error, fallbackStage = "diagnostic-entrypoint") {
+export function unexpectedFailureReport(error, fallbackStage = "diagnostic-entrypoint") {
   const stage = allowedFailureStages.has(error?.stage) ? error.stage : fallbackStage;
   const failureType = allowedFailureTypes.has(error?.failureType)
     ? error.failureType
@@ -81,6 +96,9 @@ function unexpectedFailureReport(error, fallbackStage = "diagnostic-entrypoint")
   const failureCode = allowedFailureCodes.has(error?.failureCode)
     ? error.failureCode
     : allowedFailureCodes.has(error?.code) ? error.code : null;
+  const parsedLocation = sanitizedFailureLocation(error);
+  const failureLine = Number.isSafeInteger(error?.line) && error.line > 0 ? error.line : parsedLocation.line;
+  const failureColumn = Number.isSafeInteger(error?.column) && error.column > 0 ? error.column : parsedLocation.column;
   return {
     diagnosticOnly: true,
     diagnosticCompleted: false,
@@ -88,6 +106,8 @@ function unexpectedFailureReport(error, fallbackStage = "diagnostic-entrypoint")
     failureStage: stage,
     failureType,
     failureCode,
+    failureLine,
+    failureColumn,
     productionConnectionUsed: false,
     databaseAcceptanceInvoked: false,
     databaseConnectionAttempted: false,

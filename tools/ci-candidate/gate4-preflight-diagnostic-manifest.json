@@ -1,14 +1,14 @@
 {
-  "baseCommit": "3b4febe55fda3c692850d38a993ee23dce657f8c",
-  "baseTree": "47e38f9757a524dd26a18c57a6f5e590242273c1",
+  "baseCommit": "1be017534f9ae34d974bb120453de58269f7adbb",
+  "baseTree": "bc1c7d92190aa0af990077d1b6ac97cf327fdd25",
   "files": [
     {
       "path": "tools/ci-candidate/runner-preflight-diagnostic.mjs",
-      "sha256": "e3b31b81815d62c39977f7f806a6f53ee0f92f2c0c5bad2f30d8e81bc5c20e11"
+      "sha256": "bcef9e54bc08bf2d006309e4e8a8d54983718bc27bb211df48d2d06dcd47bf35"
     },
     {
       "path": "tools/ci-candidate/runner-preflight-diagnostic.test.mjs",
-      "sha256": "47e7c8fa8a03160c2002a493e1902280d56db7593b7256e30a2f27219b2b7ea3"
+      "sha256": "fe92f73ead287ed4994ae5729731237addeba66fc6dbd2ae9c145b9193605223"
     }
   ],
   "paths": [
