@@ -1,0 +1,24 @@
+{
+  "baseCommit": "9bdb6f75db1097e7bc43efeb57cb9d3fbe190bf0",
+  "baseTree": "b3b66c93fc0cdd33178c229f50c7d9deb144d03b",
+  "files": [
+    {
+      "path": ".github/workflows/breakdish-event-engine-postgres.yml",
+      "sha256": "d9898d3ea397883da253f5665ef58fa62df24cd3205a8ea892129f58d2babbf1"
+    },
+    {
+      "path": "tools/ci-candidate/runner-preflight-diagnostic.mjs",
+      "sha256": "29bab977726638302cf640b69e21182f968c7559a654e431d9f137396450879a"
+    },
+    {
+      "path": "tools/ci-candidate/runner-preflight-diagnostic.test.mjs",
+      "sha256": "9c6d3c92d584e84a0b88a10e5cde1f7b178d6729c1a937ff9947f88e478a76ab"
+    }
+  ],
+  "paths": [
+    ".github/workflows/breakdish-event-engine-postgres.yml",
+    "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json",
+    "tools/ci-candidate/runner-preflight-diagnostic.mjs",
+    "tools/ci-candidate/runner-preflight-diagnostic.test.mjs"
+  ]
+}

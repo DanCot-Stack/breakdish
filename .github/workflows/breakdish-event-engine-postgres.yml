@@ -1,6 +1,5 @@
-# INACTIVE CANDIDATE. GitHub will not discover this file while it remains here.
-# Activation and any hosted execution require separate owner approval.
-name: BREAK DISH disposable PostgreSQL 16 event-engine acceptance
+# Diagnostic-only replacement for this branch revision. Acceptance steps are absent.
+name: BREAK DISH Gate 4 PostgreSQL runner preflight diagnostic
 
 on:
   workflow_dispatch:
@@ -9,46 +8,30 @@ permissions:
   contents: read
 
 concurrency:
-  group: breakdish-event-engine-postgres-${{ github.workflow }}-${{ github.ref }}
+  group: breakdish-gate4-preflight-diagnostic-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  event-engine-postgres:
-    name: Fresh loopback PostgreSQL 16 acceptance
+  runner-preflight-diagnostic:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/ci-development-commissioning-2026-11-26'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 10
     steps:
-      - name: Check out the selected source revision
+      - name: Check out the selected diagnostic revision
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Select the supported Node runtime
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24.11.1
-          package-manager-cache: false
-
-      - name: Install the pinned pnpm release
-        uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
-        with:
-          version: 11.25.0
-          install: false
-          cache: false
-
-      - name: Install frozen API dependencies without lifecycle scripts
+      - name: Verify the runner-provided Node runtime without installing tools
         shell: bash
-        run: pnpm --dir api install --frozen-lockfile --ignore-scripts
+        run: |
+          node -e 'const major = Number(process.versions.node.split(".")[0]); if (major !== 22) { console.log("nodeRuntimeVerified=false"); process.exit(1); } console.log("nodeRuntimeVerified=true");'
 
-      - name: Syntax-check the read-only PostgreSQL runner verifier
+      - name: Run synthetic diagnostic regression tests
         shell: bash
-        run: bash -n tools/ci-candidate/install-postgresql16-runner.sh
+        run: node --test tools/ci-candidate/runner-preflight-diagnostic.test.mjs
 
-      - name: Verify preinstalled PostgreSQL 16 binaries and isolated runner state
+      - name: Collect read-only PostgreSQL runner diagnostics
         shell: bash
-        run: bash tools/ci-candidate/install-postgresql16-runner.sh
-
-      - name: Run isolated migrations 001–025 and exact integration scenarios
-        shell: bash
-        run: node tools/ci-candidate/run-event-engine-postgres.mjs
+        run: node tools/ci-candidate/runner-preflight-diagnostic.mjs
