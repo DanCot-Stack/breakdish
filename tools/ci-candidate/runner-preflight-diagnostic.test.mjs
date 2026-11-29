@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile, lstat, realpath, stat, statfs, access, readdir, readlink } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -14,8 +15,8 @@ import {
   unexpectedFailureReport
 } from "./runner-preflight-diagnostic.mjs";
 
-const baseCommit = "1be017534f9ae34d974bb120453de58269f7adbb";
-const baseTree = "bc1c7d92190aa0af990077d1b6ac97cf327fdd25";
+const baseCommit = "bcf48333f0e63a7516cdd62515a0810ce8e93862";
+const baseTree = "fa892f84b56de78f4ddc6a0b35df0abf9ab99ba3";
 const candidateCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const version = "16.16-0ubuntu0.24.04.1";
 const expectedChangedPaths = [
@@ -273,6 +274,49 @@ test("wrong execution context stops before inspecting the host", async () => {
   assert.equal(result.databaseConnectionAttempted, false);
   assert.equal(result.productionConnectionUsed, false);
   assert.deepEqual(calls, []);
+});
+
+test("default filesystem dependencies initialize on an invalid context without host access", async () => {
+  const result = await collectRunnerPreflight({ env: {}, platform: "win32", uid: 1001 });
+  assert.equal(result.diagnosticCompleted, true);
+  assert.equal(result.githubContextVerified, false);
+  assert.equal(result.runnerEnvironmentChecksPassed, false);
+  assert.equal(result.allIndependentChecksCollected, false);
+  assert.equal(result.databaseAcceptanceInvoked, false);
+  assert.equal(result.databaseConnectionAttempted, false);
+  assert.equal(result.databaseInitialized, false);
+  assert.equal(result.postgresStarted, false);
+  assert.equal(result.migrationsExecuted, false);
+  assert.equal(result.productionConnectionUsed, false);
+});
+
+test("CLI entry point emits a bounded invalid-context report without inspecting the host", () => {
+  const modulePath = fileURLToPath(new URL("./runner-preflight-diagnostic.mjs", import.meta.url));
+  const env = { GITHUB_ACTIONS: "false" };
+  for (const key of ["PATH", "SystemRoot", "WINDIR"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  const child = spawnSync(process.execPath, [modulePath], {
+    cwd: repoRoot,
+    env,
+    encoding: "utf8",
+    timeout: 5000,
+    windowsHide: true
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 1);
+  assert.equal(child.stderr, "");
+  const report = JSON.parse(child.stdout.trim());
+  assert.equal(report.diagnosticOnly, true);
+  assert.equal(report.diagnosticCompleted, true);
+  assert.equal(report.githubContextVerified, false);
+  assert.equal(report.databaseAcceptanceInvoked, false);
+  assert.equal(report.databaseConnectionAttempted, false);
+  assert.equal(report.databaseInitialized, false);
+  assert.equal(report.postgresStarted, false);
+  assert.equal(report.migrationsExecuted, false);
+  assert.equal(report.productionConnectionUsed, false);
+  assert.doesNotMatch(child.stdout, /DATABASE_URL|postgres(?:ql)?:\/\/|password|credential|secret/u);
 });
 
 test("unexpected read exceptions report a sanitized stage, type and allowlisted code", async () => {

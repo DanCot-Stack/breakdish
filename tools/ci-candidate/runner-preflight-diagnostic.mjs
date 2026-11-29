@@ -1,6 +1,6 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, lstat, readFile, readdir, realpath, stat, statfs } from "node:fs/promises";
+import { access, lstat, readFile, readdir, readlink, realpath, stat, statfs } from "node:fs/promises";
 import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 const execFile = promisify(execFileCallback);
 const scriptPath = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(scriptPath), "../..");
-const baselineCommit = "1be017534f9ae34d974bb120453de58269f7adbb";
-const baselineTree = "bc1c7d92190aa0af990077d1b6ac97cf327fdd25";
+const baselineCommit = "bcf48333f0e63a7516cdd62515a0810ce8e93862";
+const baselineTree = "fa892f84b56de78f4ddc6a0b35df0abf9ab99ba3";
 const approvedBranch = "codex/ci-development-commissioning-2026-11-26";
 const manifestPath = "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json";
 const expectedPaths = [
