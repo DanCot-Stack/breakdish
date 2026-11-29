@@ -8,16 +8,29 @@ import { fileURLToPath } from "node:url";
 const execFile = promisify(execFileCallback);
 const scriptPath = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(scriptPath), "../..");
-const baselineCommit = "9bdb6f75db1097e7bc43efeb57cb9d3fbe190bf0";
-const baselineTree = "b3b66c93fc0cdd33178c229f50c7d9deb144d03b";
+const baselineCommit = "3b4febe55fda3c692850d38a993ee23dce657f8c";
+const baselineTree = "47e38f9757a524dd26a18c57a6f5e590242273c1";
 const approvedBranch = "codex/ci-development-commissioning-2026-11-26";
 const manifestPath = "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json";
 const expectedPaths = [
-  ".github/workflows/breakdish-event-engine-postgres.yml",
   "tools/ci-candidate/runner-preflight-diagnostic.mjs",
   "tools/ci-candidate/runner-preflight-diagnostic.test.mjs",
   manifestPath
 ].sort();
+const allowedFailureStages = new Set([
+  "candidate-snapshot-verification", "postgres-cluster-inventory", "server-package-query",
+  "client-package-query", "common-package-query", "package-integrity-query",
+  "runner-architecture-query", "process-inventory", "tcp-listener-snapshot",
+  "tcp6-listener-snapshot", "runner-temp-inspection", "cluster-tool-inspection",
+  "binary-initdb-inspection", "binary-pg_ctl-inspection", "binary-postgres-inspection",
+  "binary-psql-inspection", "preflight-result-assembly", "diagnostic-entrypoint"
+]);
+const allowedFailureTypes = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "SystemError"]);
+const allowedFailureCodes = new Set([
+  "EACCES", "E2BIG", "EIO", "EISDIR", "EINVAL", "EMFILE", "ENFILE", "ENOENT", "ENOSPC",
+  "ENOTDIR", "EPERM", "ETIMEDOUT", "ENAMETOOLONG", "ERR_INVALID_ARG_TYPE", "ERR_OUT_OF_RANGE",
+  "ERR_MODULE_NOT_FOUND", "ERR_INVALID_URL"
+]);
 const binaryDefinitions = Object.freeze({
   initdb: { package: "postgresql-16", metadataOnly: true },
   pg_ctl: { package: "postgresql-16", args: ["--version"], helpArgs: ["--help"], required: ["start", "stop", "-D", "-o", "-w", "-t"] },
@@ -39,6 +52,50 @@ const safeCommands = new Set([
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+class DiagnosticStageFailure extends Error {
+  constructor(stage, cause) {
+    super("diagnostic-stage-failed");
+    this.name = "DiagnosticStageFailure";
+    this.stage = allowedFailureStages.has(stage) ? stage : "preflight-result-assembly";
+    this.failureType = allowedFailureTypes.has(cause?.name) ? cause.name : "Error";
+    this.failureCode = allowedFailureCodes.has(cause?.code) ? cause.code : null;
+  }
+}
+
+async function atDiagnosticStage(stage, operation) {
+  try {
+    return await operation();
+  } catch (cause) {
+    if (cause instanceof DiagnosticStageFailure) throw cause;
+    throw new DiagnosticStageFailure(stage, cause);
+  }
+}
+
+function unexpectedFailureReport(error, fallbackStage = "diagnostic-entrypoint") {
+  const stage = allowedFailureStages.has(error?.stage) ? error.stage : fallbackStage;
+  const failureType = allowedFailureTypes.has(error?.failureType)
+    ? error.failureType
+    : allowedFailureTypes.has(error?.name) ? error.name : "Error";
+  const failureCode = allowedFailureCodes.has(error?.failureCode)
+    ? error.failureCode
+    : allowedFailureCodes.has(error?.code) ? error.code : null;
+  return {
+    diagnosticOnly: true,
+    diagnosticCompleted: false,
+    allIndependentChecksCollected: false,
+    failureStage: stage,
+    failureType,
+    failureCode,
+    productionConnectionUsed: false,
+    databaseAcceptanceInvoked: false,
+    databaseConnectionAttempted: false,
+    databaseInitialized: false,
+    postgresStarted: false,
+    migrationsExecuted: false,
+    runnerEnvironmentChecksPassed: false
+  };
 }
 
 export function parseClusterInventory(output) {
@@ -209,10 +266,8 @@ async function verifyCandidateSnapshot(run, fsApi, candidateRoot, env) {
   const baseTree = await safeRun(run, "/usr/bin/git", ["rev-parse", `${baselineCommit}^{tree}`]);
   const pathDiff = await safeRun(run, "/usr/bin/git", ["diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD^", "HEAD"]);
   const diffRows = pathDiff.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
-  const workflowPath = ".github/workflows/breakdish-event-engine-postgres.yml";
   const changedPathsExact = pathDiff.succeeded && diffRows.length === expectedPaths.length &&
-    diffRows.every((row) => row.startsWith(`M\t${workflowPath}`) ||
-      (row.startsWith("A\t") && !row.endsWith(workflowPath))) &&
+    diffRows.every((row) => row.startsWith("M\t")) &&
     JSON.stringify(diffRows.map((row) => row.split(/\s+/u).slice(1).join(" ")).sort()) === JSON.stringify(expectedPaths);
   const baselineVerified = keysExact && manifest.baseCommit === baselineCommit && baseCommit.succeeded && baseCommit.stdout.trim() === baselineCommit;
   const treeVerified = keysExact && manifest.baseTree === baselineTree && baseTree.succeeded && baseTree.stdout.trim() === baselineTree;
@@ -383,7 +438,7 @@ async function inspectTempDirectory(env, uid, fsApi) {
   return result;
 }
 
-export async function collectRunnerPreflight({
+async function collectRunnerPreflightInternal({
   env = process.env,
   platform = process.platform,
   uid = process.getuid?.(),
@@ -408,17 +463,17 @@ export async function collectRunnerPreflight({
     };
   }
   const [snapshot, clusterRaw, serverRaw, clientRaw, commonRaw, integrityRaw, architectureRaw, processState, tcp, tcp6, temp] = await Promise.all([
-    verifyCandidateSnapshot(run, fsApi, candidateRoot, env),
-    safeRun(run, "/usr/bin/pg_lsclusters", ["--no-header"]),
-    safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", packageVersions.postgresql16]),
-    safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", packageVersions.client16]),
-    safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", "postgresql-common"]),
-    safeRun(run, "/usr/bin/dpkg", ["--verify", packageVersions.postgresql16, packageVersions.client16, "postgresql-common"]),
-    safeRun(run, "/usr/bin/dpkg", ["--print-architecture"]),
-    inspectProcesses(fsApi),
-    fsApi.readFile("/proc/net/tcp", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false })),
-    fsApi.readFile("/proc/net/tcp6", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false })),
-    inspectTempDirectory(env, uid, fsApi)
+    atDiagnosticStage("candidate-snapshot-verification", () => verifyCandidateSnapshot(run, fsApi, candidateRoot, env)),
+    atDiagnosticStage("postgres-cluster-inventory", () => safeRun(run, "/usr/bin/pg_lsclusters", ["--no-header"])),
+    atDiagnosticStage("server-package-query", () => safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", packageVersions.postgresql16])),
+    atDiagnosticStage("client-package-query", () => safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", packageVersions.client16])),
+    atDiagnosticStage("common-package-query", () => safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", "postgresql-common"])),
+    atDiagnosticStage("package-integrity-query", () => safeRun(run, "/usr/bin/dpkg", ["--verify", packageVersions.postgresql16, packageVersions.client16, "postgresql-common"])),
+    atDiagnosticStage("runner-architecture-query", () => safeRun(run, "/usr/bin/dpkg", ["--print-architecture"])),
+    atDiagnosticStage("process-inventory", () => inspectProcesses(fsApi)),
+    atDiagnosticStage("tcp-listener-snapshot", async () => fsApi.readFile("/proc/net/tcp", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false }))),
+    atDiagnosticStage("tcp6-listener-snapshot", async () => fsApi.readFile("/proc/net/tcp6", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false }))),
+    atDiagnosticStage("runner-temp-inspection", () => inspectTempDirectory(env, uid, fsApi))
   ]);
   const cluster = clusterRaw;
   const clusterSummary = parseClusterInventory(cluster.stdout);
@@ -428,10 +483,10 @@ export async function collectRunnerPreflight({
   const integrity = integrityRaw;
   const architectureText = architectureRaw.succeeded ? architectureRaw.stdout.trim() : "";
   const runnerArchitecture = knownArchitectures.has(architectureText) ? architectureText : null;
-  const clusterTool = await inspectClusterInventoryTool(run, fsApi, runnerArchitecture);
+  const clusterTool = await atDiagnosticStage("cluster-tool-inspection", () => inspectClusterInventoryTool(run, fsApi, runnerArchitecture));
   const binaryEntries = await Promise.all(Object.entries(binaryDefinitions).map(async ([name, definition]) => [
-    name, await inspectBinary(name, definition, run, fsApi,
-      definition.package === packageVersions.postgresql16 ? server.version : client.version, runnerArchitecture)
+    name, await atDiagnosticStage(`binary-${name}-inspection`, () => inspectBinary(name, definition, run, fsApi,
+      definition.package === packageVersions.postgresql16 ? server.version : client.version, runnerArchitecture))
   ]));
   const binaries = Object.fromEntries(binaryEntries);
   const relevantPorts = [...new Set([5432, ...clusterSummary.ports])];
@@ -506,12 +561,21 @@ export async function collectRunnerPreflight({
   };
 }
 
+export async function collectRunnerPreflight(options = {}) {
+  try {
+    const report = await collectRunnerPreflightInternal(options);
+    return { diagnosticCompleted: true, ...report };
+  } catch (error) {
+    return unexpectedFailureReport(error, error instanceof DiagnosticStageFailure ? error.stage : "preflight-result-assembly");
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   collectRunnerPreflight().then((result) => {
     console.log(JSON.stringify(result));
-    if (!result.runnerEnvironmentChecksPassed) process.exitCode = 1;
-  }).catch(() => {
-    console.log(JSON.stringify({ diagnosticOnly: true, diagnosticCompleted: false, productionConnectionUsed: false, databaseAcceptanceInvoked: false }));
+    if (!result.diagnosticCompleted || !result.runnerEnvironmentChecksPassed) process.exitCode = 1;
+  }).catch((error) => {
+    console.log(JSON.stringify(unexpectedFailureReport(error)));
     process.exitCode = 1;
   });
 }

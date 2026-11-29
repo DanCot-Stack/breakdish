@@ -13,12 +13,11 @@ import {
   diagnosticCommandIsAllowed
 } from "./runner-preflight-diagnostic.mjs";
 
-const baseCommit = "9bdb6f75db1097e7bc43efeb57cb9d3fbe190bf0";
-const baseTree = "b3b66c93fc0cdd33178c229f50c7d9deb144d03b";
+const baseCommit = "3b4febe55fda3c692850d38a993ee23dce657f8c";
+const baseTree = "47e38f9757a524dd26a18c57a6f5e590242273c1";
 const candidateCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const version = "16.16-0ubuntu0.24.04.1";
 const expectedChangedPaths = [
-  ".github/workflows/breakdish-event-engine-postgres.yml",
   "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json",
   "tools/ci-candidate/runner-preflight-diagnostic.mjs",
   "tools/ci-candidate/runner-preflight-diagnostic.test.mjs"
@@ -47,7 +46,7 @@ function syntheticRun({ failInitdbOwner = false } = {}) {
     if (command === "/usr/bin/git" && args.join(" ") === "rev-parse HEAD^") return { succeeded: true, stdout: `${baseCommit}\n` };
     if (command === "/usr/bin/git" && args.join(" ") === `rev-parse ${baseCommit}^{tree}`) return { succeeded: true, stdout: `${baseTree}\n` };
     if (command === "/usr/bin/git" && args[0] === "diff-tree") {
-      return { succeeded: true, stdout: expectedChangedPaths.map((item) => `${item === ".github/workflows/breakdish-event-engine-postgres.yml" ? "M" : "A"}\t${item}`).join("\n") + "\n" };
+      return { succeeded: true, stdout: expectedChangedPaths.map((item) => `M\t${item}`).join("\n") + "\n" };
     }
     if (command === "/usr/bin/pg_lsclusters") return { succeeded: true, stdout: "16 main 5432 down postgres /var/lib/postgresql/16/main /var/log/postgresql/postgresql-16-main.log\n" };
     if (command === "/usr/bin/dpkg-query" && args[0] === "-W") {
@@ -244,6 +243,38 @@ test("wrong execution context stops before inspecting the host", async () => {
   assert.equal(result.databaseConnectionAttempted, false);
   assert.equal(result.productionConnectionUsed, false);
   assert.deepEqual(calls, []);
+});
+
+test("unexpected read exceptions report a sanitized stage, type and allowlisted code", async () => {
+  const synthetic = syntheticRun();
+  const fsApi = syntheticFs();
+  const originalReadFile = fsApi.readFile;
+  fsApi.readFile = (filename, encoding) => {
+    if (filename === "/proc/net/tcp") {
+      throw Object.assign(new TypeError("private diagnostic detail /runner/private/token-value"), { code: "EIO" });
+    }
+    return originalReadFile(filename, encoding);
+  };
+  const report = await collectRunnerPreflight({
+    env: {
+      GITHUB_ACTIONS: "true", RUNNER_OS: "Linux", GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_REPOSITORY: "DanCot-Stack/breakdish", GITHUB_REF: "refs/heads/codex/ci-development-commissioning-2026-11-26",
+      GITHUB_SHA: candidateCommit, RUNNER_TEMP: "/tmp/runner-temp"
+    },
+    platform: "linux", uid: 1001, run: synthetic.run, fsApi, candidateRoot: repoRoot
+  });
+  assert.equal(report.diagnosticCompleted, false);
+  assert.equal(report.failureStage, "tcp-listener-snapshot");
+  assert.equal(report.failureType, "TypeError");
+  assert.equal(report.failureCode, "EIO");
+  assert.equal(report.runnerEnvironmentChecksPassed, false);
+  assert.equal(report.databaseAcceptanceInvoked, false);
+  assert.equal(report.databaseConnectionAttempted, false);
+  assert.equal(report.databaseInitialized, false);
+  assert.equal(report.postgresStarted, false);
+  assert.equal(report.migrationsExecuted, false);
+  assert.equal(report.productionConnectionUsed, false);
+  assert.doesNotMatch(JSON.stringify(report), /private diagnostic detail|runner\/private|token-value/u);
 });
 
 test("a detected PostgreSQL process is reported without exposing process details", async () => {
