@@ -4,23 +4,32 @@ import { access, lstat, readFile, readdir, readlink, realpath, stat, statfs } fr
 import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  classifyDpkgAuditResult, classifyDpkgVerifyResult, classifyPackageQueryResult,
+  getVerifiedPostgres16Build, parseDpkgOwnerRecord, parseDpkgPackageRecord,
+  parsePostgresBinaryVersion, parsePostgresCommonPackageVersion, parsePostgresPackageVersion,
+  parseUbuntuRelease
+} from "./postgres-package-evidence.mjs";
 
 const execFile = promisify(execFileCallback);
 const scriptPath = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(scriptPath), "../..");
-const baselineCommit = "bcf48333f0e63a7516cdd62515a0810ce8e93862";
-const baselineTree = "fa892f84b56de78f4ddc6a0b35df0abf9ab99ba3";
+const baselineCommit = "bf357ff43c0ad7ead2a7c5930bbf42c3cafe84d1";
+const baselineTree = "6d3180b46afbf647c7b105c8085c30582a1838ca";
 const approvedBranch = "codex/ci-development-commissioning-2026-11-26";
 const manifestPath = "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json";
 const expectedPaths = [
+  "tools/ci-candidate/postgres-package-evidence.mjs",
+  "tools/ci-candidate/run-event-engine-postgres.mjs",
   "tools/ci-candidate/runner-preflight-diagnostic.mjs",
   "tools/ci-candidate/runner-preflight-diagnostic.test.mjs",
   manifestPath
 ].sort();
+const addedPaths = new Set(["tools/ci-candidate/postgres-package-evidence.mjs"]);
 const allowedFailureStages = new Set([
   "candidate-snapshot-verification", "postgres-cluster-inventory", "server-package-query",
   "client-package-query", "common-package-query", "package-integrity-query",
-  "runner-architecture-query", "process-inventory", "tcp-listener-snapshot",
+  "package-metadata-audit", "runner-architecture-query", "host-release-read", "process-inventory", "tcp-listener-snapshot",
   "tcp6-listener-snapshot", "runner-temp-inspection", "cluster-tool-inspection",
   "binary-initdb-inspection", "binary-pg_ctl-inspection", "binary-postgres-inspection",
   "binary-psql-inspection", "preflight-result-assembly", "diagnostic-entrypoint"
@@ -58,6 +67,7 @@ const packageVersions = Object.freeze({
 const knownArchitectures = new Set(["amd64", "arm64", "armhf", "i386", "ppc64el", "s390x", "riscv64"]);
 const fixedBin = "/usr/lib/postgresql/16/bin";
 const commandTimeoutMs = 5000;
+const packageIntegrityTimeoutMs = 30000;
 const minimumTempBytes = 512 * 1024 * 1024;
 const safeCommands = new Set([
   "/usr/bin/git", "/usr/bin/pg_lsclusters", "/usr/bin/dpkg-query", "/usr/bin/dpkg",
@@ -138,41 +148,35 @@ export function parseClusterInventory(output) {
 }
 
 export function parsePackageState(output) {
-  if (typeof output !== "string") return { valid: false, installed: false, version: null };
-  const match = output.trim().match(/^installed\|(16\.\d+-0ubuntu0\.24\.04\.\d+)$/u);
-  return match
-    ? { valid: true, installed: true, version: match[1] }
-    : { valid: false, installed: false, version: null };
-}
-
-export function parseInstalledPackageState(output) {
-  if (typeof output !== "string") return { valid: false, installed: false, version: null };
-  const match = output.trim().match(/^installed\|([a-z0-9.+:~_-]{1,80})$/iu);
-  return match ? { valid: true, installed: true, version: match[1] } : { valid: false, installed: false, version: null };
-}
-
-export function parsePackageOwner(output, expectedPackage, expectedPath, expectedArchitecture) {
-  if (typeof output !== "string") return { unique: false, expectedPackage: false, exactPath: false, architectureQualified: false, architectureMatches: false };
-  const lines = output.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
-  if (lines.length !== 1) return { unique: false, expectedPackage: false, exactPath: false, architectureQualified: false, architectureMatches: false };
-  const match = lines[0].match(/^([a-z0-9.+-]+)(?::([a-z0-9][a-z0-9-]*))?: (\/[^\r\n]+)$/iu);
-  if (!match) return { unique: false, expectedPackage: false, exactPath: false, architectureQualified: false, architectureMatches: false };
-  const architectureIsKnown = knownArchitectures.has(expectedArchitecture);
+  const record = parseDpkgPackageRecord(output);
+  const build = parsePostgresPackageVersion(record.version);
   return {
-    unique: true,
-    expectedPackage: match[1] === expectedPackage,
-    exactPath: match[3] === expectedPath,
-    architectureQualified: Boolean(match[2]),
-    architectureMatches: architectureIsKnown && (!match[2] || match[2] === "all" || match[2] === expectedArchitecture)
+    valid: record.recordValid, status: record.status, installed: record.installed, version: record.version,
+    versionRecognized: build.recognized, distribution: build.distribution,
+    major: build.major, minor: build.minor, postgres16: record.recordValid && record.installed && build.recognized && build.major === 16
   };
 }
 
+export function parseInstalledPackageState(output) {
+  const record = parseDpkgPackageRecord(output);
+  const build = parsePostgresCommonPackageVersion(record.version);
+  return { valid: record.recordValid, status: record.status, installed: record.installed, version: record.version,
+    versionRecognized: build.recognized, distribution: build.distribution };
+}
+
+export function parsePackageOwner(output, expectedPackage, expectedPath, expectedArchitecture) {
+  return parseDpkgOwnerRecord(output, expectedPackage, expectedPath, expectedArchitecture);
+}
+
 export function parsePostgresVersion(output, packageVersion) {
-  if (typeof output !== "string" || typeof packageVersion !== "string") return { valid: false, major: null, minor: null };
-  const match = output.trim().match(/\b(?:PostgreSQL\)\s*|version\s+)(16)\.(\d+) \(Ubuntu ([^)]+)\)$/u);
-  const packageMatch = packageVersion.match(/^16\.(\d+)-0ubuntu0\.24\.04\.\d+$/u);
-  const valid = Boolean(match && packageMatch && match[2] === packageMatch[1] && match[3] === packageVersion);
-  return { valid, major: match ? Number(match[1]) : null, minor: match ? Number(match[2]) : null, build: match?.[3] ?? null };
+  const binaryName = typeof output === "string" ? output.trim().match(/^([a-z][a-z0-9_-]*) \(PostgreSQL\)/iu)?.[1] : null;
+  const parsed = parsePostgresBinaryVersion(output, binaryName, packageVersion);
+  return { valid: parsed.valid, major: parsed.major, minor: parsed.minor,
+    build: parsed.packageVersion, distribution: parsed.distribution };
+}
+
+export function packageMetadataStatus(raw, parsed) {
+  return classifyPackageQueryResult(raw, { recordValid: parsed.recordValid ?? parsed.valid, installed: parsed.installed });
 }
 
 export function summarizeListeners(tcpContents, relevantPorts = [5432]) {
@@ -200,17 +204,34 @@ export function summarizeListeners(tcpContents, relevantPorts = [5432]) {
 }
 
 function safeCommandResult(result) {
-  if (!result || typeof result !== "object") return { succeeded: false, stdout: "", stderr: "" };
+  if (!result || typeof result !== "object") return { succeeded: false, stdout: "", stderr: "", exitCode: null, failureKind: "unknown", failureCode: null };
+  const exitCode = Number.isInteger(result.exitCode) && result.exitCode >= 0 && result.exitCode <= 255 ? result.exitCode : null;
+  const allowedCodes = new Set(["EACCES", "EIO", "EINVAL", "ENOENT", "EMFILE", "EPERM", "ETIMEDOUT", "ENOSPC"]);
+  const failureCode = typeof result.failureCode === "string" && allowedCodes.has(result.failureCode) ? result.failureCode : null;
+  const failureKind = result.succeeded === true ? null :
+    ["timeout", "execution_error", "nonzero_exit", "unknown"].includes(result.failureKind) ? result.failureKind :
+      result.killed === true || result.signal === "SIGTERM" || result.code === "ETIMEDOUT" ? "timeout" :
+        exitCode !== null ? "nonzero_exit" : failureCode ? "execution_error" : "unknown";
   return {
     succeeded: result.succeeded === true,
     stdout: typeof result.stdout === "string" ? result.stdout : "",
-    stderr: typeof result.stderr === "string" ? result.stderr : ""
+    stderr: typeof result.stderr === "string" ? result.stderr : "",
+    exitCode,
+    failureKind,
+    failureCode
   };
 }
 
 async function safeRun(run, command, args) {
   try { return safeCommandResult(await run(command, args)); }
-  catch { return { succeeded: false, stdout: "", stderr: "" }; }
+  catch (error) {
+    const exitCode = Number.isInteger(error?.code) && error.code >= 0 && error.code <= 255 ? error.code : null;
+    const allowedCodes = new Set(["EACCES", "EIO", "EINVAL", "ENOENT", "EMFILE", "EPERM", "ETIMEDOUT", "ENOSPC"]);
+    const failureCode = typeof error?.code === "string" && allowedCodes.has(error.code) ? error.code : null;
+    return safeCommandResult({ succeeded: false, stdout: error?.stdout, stderr: error?.stderr, exitCode, failureCode,
+      failureKind: error?.killed === true || error?.code === "ETIMEDOUT" ? "timeout" :
+        exitCode !== null ? "nonzero_exit" : failureCode ? "execution_error" : "unknown" });
+  }
 }
 
 export function diagnosticCommandIsAllowed(command, args) {
@@ -220,7 +241,8 @@ export function diagnosticCommandIsAllowed(command, args) {
     "diff-tree\u0000--no-commit-id\u0000--name-status\u0000-r\u0000HEAD^\u0000HEAD"
   ]).has(args.join("\u0000"));
   if (command === "/usr/bin/pg_lsclusters") return args.length === 1 && args[0] === "--no-header";
-  if (command === "/usr/bin/dpkg") return JSON.stringify(args) === JSON.stringify(["--verify", "postgresql-16", "postgresql-client-16", "postgresql-common"]) ||
+  if (command === "/usr/bin/dpkg") return JSON.stringify(args) === JSON.stringify(["--verify-format=rpm", "--verify", "postgresql-16", "postgresql-client-16", "postgresql-common"]) ||
+    JSON.stringify(args) === JSON.stringify(["--audit", "postgresql-16", "postgresql-client-16", "postgresql-common"]) ||
     JSON.stringify(args) === JSON.stringify(["--print-architecture"]);
   if (command === "/usr/bin/dpkg-query") {
     if (args.length === 3 && args[0] === "-W" && args[1] === "-f=${db:Status-Status}|${Version}" &&
@@ -240,18 +262,25 @@ async function defaultRun(command, args) {
     const result = await execFile(command, args, {
       cwd: root,
       encoding: "utf8",
-      timeout: commandTimeoutMs,
+      timeout: command === "/usr/bin/dpkg" && args[0] === "--verify-format=rpm"
+        ? packageIntegrityTimeoutMs : commandTimeoutMs,
       maxBuffer: 64 * 1024,
       windowsHide: true,
       env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }
     });
-    return { succeeded: true, stdout: result.stdout, stderr: result.stderr };
+    return { succeeded: true, stdout: result.stdout, stderr: result.stderr, exitCode: 0, failureKind: null, failureCode: null };
   } catch (error) {
-    return {
+    const exitCode = Number.isInteger(error?.code) && error.code >= 0 && error.code <= 255 ? error.code : null;
+    const allowedCodes = new Set(["EACCES", "EIO", "EINVAL", "ENOENT", "EMFILE", "EPERM", "ETIMEDOUT", "ENOSPC"]);
+    const failureCode = typeof error?.code === "string" && allowedCodes.has(error.code) ? error.code : null;
+    return safeCommandResult({
       succeeded: false,
       stdout: typeof error?.stdout === "string" ? error.stdout : "",
-      stderr: typeof error?.stderr === "string" ? error.stderr : ""
-    };
+      stderr: typeof error?.stderr === "string" ? error.stderr : "",
+      exitCode, failureCode,
+      failureKind: error?.killed === true || error?.code === "ETIMEDOUT" ? "timeout" :
+        exitCode !== null ? "nonzero_exit" : failureCode ? "execution_error" : "unknown"
+    });
   }
 }
 
@@ -286,9 +315,9 @@ async function verifyCandidateSnapshot(run, fsApi, candidateRoot, env) {
   const baseTree = await safeRun(run, "/usr/bin/git", ["rev-parse", `${baselineCommit}^{tree}`]);
   const pathDiff = await safeRun(run, "/usr/bin/git", ["diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD^", "HEAD"]);
   const diffRows = pathDiff.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
-  const changedPathsExact = pathDiff.succeeded && diffRows.length === expectedPaths.length &&
-    diffRows.every((row) => row.startsWith("M\t")) &&
-    JSON.stringify(diffRows.map((row) => row.split(/\s+/u).slice(1).join(" ")).sort()) === JSON.stringify(expectedPaths);
+  const expectedDiffRows = expectedPaths.map((item) => `${addedPaths.has(item) ? "A" : "M"}\t${item}`).sort();
+  const changedPathsExact = pathDiff.succeeded && diffRows.length === expectedDiffRows.length &&
+    JSON.stringify([...diffRows].sort()) === JSON.stringify(expectedDiffRows);
   const baselineVerified = keysExact && manifest.baseCommit === baselineCommit && baseCommit.succeeded && baseCommit.stdout.trim() === baselineCommit;
   const treeVerified = keysExact && manifest.baseTree === baselineTree && baseTree.succeeded && baseTree.stdout.trim() === baselineTree;
   const headCommitVerified = headCommit.succeeded && /^[a-f0-9]{40}$/u.test(headCommit.stdout.trim()) &&
@@ -482,25 +511,29 @@ async function collectRunnerPreflightInternal({
       runnerEnvironmentChecksPassed: false
     };
   }
-  const [snapshot, clusterRaw, serverRaw, clientRaw, commonRaw, integrityRaw, architectureRaw, processState, tcp, tcp6, temp] = await Promise.all([
+  const [snapshot, clusterRaw, serverRaw, clientRaw, commonRaw, integrityRaw, auditRaw, architectureRaw, processState, tcp, tcp6, temp, osReleaseRaw] = await Promise.all([
     atDiagnosticStage("candidate-snapshot-verification", () => verifyCandidateSnapshot(run, fsApi, candidateRoot, env)),
     atDiagnosticStage("postgres-cluster-inventory", () => safeRun(run, "/usr/bin/pg_lsclusters", ["--no-header"])),
     atDiagnosticStage("server-package-query", () => safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", packageVersions.postgresql16])),
     atDiagnosticStage("client-package-query", () => safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", packageVersions.client16])),
     atDiagnosticStage("common-package-query", () => safeRun(run, "/usr/bin/dpkg-query", ["-W", "-f=${db:Status-Status}|${Version}", "postgresql-common"])),
-    atDiagnosticStage("package-integrity-query", () => safeRun(run, "/usr/bin/dpkg", ["--verify", packageVersions.postgresql16, packageVersions.client16, "postgresql-common"])),
+    atDiagnosticStage("package-integrity-query", () => safeRun(run, "/usr/bin/dpkg", ["--verify-format=rpm", "--verify", packageVersions.postgresql16, packageVersions.client16, "postgresql-common"])),
+    atDiagnosticStage("package-metadata-audit", () => safeRun(run, "/usr/bin/dpkg", ["--audit", packageVersions.postgresql16, packageVersions.client16, "postgresql-common"])),
     atDiagnosticStage("runner-architecture-query", () => safeRun(run, "/usr/bin/dpkg", ["--print-architecture"])),
     atDiagnosticStage("process-inventory", () => inspectProcesses(fsApi)),
     atDiagnosticStage("tcp-listener-snapshot", async () => fsApi.readFile("/proc/net/tcp", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false }))),
     atDiagnosticStage("tcp6-listener-snapshot", async () => fsApi.readFile("/proc/net/tcp6", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false }))),
-    atDiagnosticStage("runner-temp-inspection", () => inspectTempDirectory(env, uid, fsApi))
+    atDiagnosticStage("runner-temp-inspection", () => inspectTempDirectory(env, uid, fsApi)),
+    atDiagnosticStage("host-release-read", () => fsApi.readFile("/etc/os-release", "utf8").then((value) => ({ ok: true, value })).catch(() => ({ ok: false, value: "" })))
   ]);
   const cluster = clusterRaw;
   const clusterSummary = parseClusterInventory(cluster.stdout);
   const server = parsePackageState(serverRaw.stdout);
   const client = parsePackageState(clientRaw.stdout);
   const common = parseInstalledPackageState(commonRaw.stdout);
-  const integrity = integrityRaw;
+  const hostRelease = parseUbuntuRelease(osReleaseRaw.ok ? osReleaseRaw.value : null);
+  const integrity = classifyDpkgVerifyResult(integrityRaw);
+  const metadataAudit = classifyDpkgAuditResult(auditRaw);
   const architectureText = architectureRaw.succeeded ? architectureRaw.stdout.trim() : "";
   const runnerArchitecture = knownArchitectures.has(architectureText) ? architectureText : null;
   const clusterTool = await atDiagnosticStage("cluster-tool-inspection", () => inspectClusterInventoryTool(run, fsApi, runnerArchitecture));
@@ -511,17 +544,56 @@ async function collectRunnerPreflightInternal({
   const binaries = Object.fromEntries(binaryEntries);
   const relevantPorts = [...new Set([5432, ...clusterSummary.ports])];
   const listeners = summarizeListeners(tcp.ok && tcp6.ok ? [tcp.value, tcp6.value] : null, relevantPorts);
+  const packageEvidence = (raw, parsed) => ({
+    querySucceeded: raw.succeeded,
+    queryFailureKind: raw.failureKind,
+    queryExitCode: raw.exitCode,
+    queryFailureCode: raw.failureCode,
+    metadataStatus: packageMetadataStatus(raw, parsed),
+    outputLineCount: raw.stdout.split(/\r?\n/u).filter((line) => line.trim()).length,
+    recordValid: parsed.valid,
+    status: parsed.status ?? null,
+    installed: parsed.installed,
+    version: parsed.version,
+    versionRecognized: parsed.versionRecognized,
+    distribution: parsed.distribution,
+    major: parsed.major ?? null,
+    minor: parsed.minor ?? null
+  });
   const packageChecks = {
-    server: { querySucceeded: serverRaw.succeeded, outputLineCount: serverRaw.stdout.split(/\r?\n/u).filter((line) => line.trim()).length, installed: server.installed, version: server.version },
-    client: { querySucceeded: clientRaw.succeeded, outputLineCount: clientRaw.stdout.split(/\r?\n/u).filter((line) => line.trim()).length, installed: client.installed, version: client.version },
-    integrityQuerySucceeded: integrity.succeeded,
-    integrityClean: integrity.succeeded && integrity.stdout.trim() === "" && integrity.stderr.trim() === "",
-    integrityOutputLineCount: (integrity.stdout + "\n" + integrity.stderr).split(/\r?\n/u).filter((line) => line.trim()).length
+    server: packageEvidence(serverRaw, server),
+    client: packageEvidence(clientRaw, client),
+    common: packageEvidence(commonRaw, common),
+    integrity: {
+      result: integrity.result, clean: integrity.clean, exitCode: integrityRaw.exitCode,
+      failureKind: integrityRaw.failureKind, failureCode: integrityRaw.failureCode,
+      outputLineCount: integrity.lineCount, missingCount: integrity.missingCount,
+      failedCheckCount: integrity.failedCheckCount, indeterminateCount: integrity.indeterminateCount,
+      unparsedCount: integrity.unparsedCount, timeoutMs: packageIntegrityTimeoutMs
+    },
+    metadataAudit: {
+      result: metadataAudit.result, clean: metadataAudit.clean, exitCode: auditRaw.exitCode,
+      failureKind: auditRaw.failureKind, failureCode: auditRaw.failureCode, outputLineCount: metadataAudit.lineCount
+    },
+    integrityQuerySucceeded: integrityRaw.succeeded,
+    integrityClean: integrity.clean && metadataAudit.clean,
+    integrityOutputLineCount: integrity.lineCount
   };
+  const serverBinary = binaries.postgres?.versionMatchesPackage === true;
+  const clientBinary = binaries.psql?.versionMatchesPackage === true;
+  const supportedDistribution = server.distribution === "ubuntu-noble" || server.distribution === "pgdg-noble";
+  const verifiedBuild = hostRelease.valid && server.installed && client.installed && common.installed &&
+    server.versionRecognized && client.versionRecognized && common.versionRecognized &&
+    server.major === 16 && client.major === 16 && server.version === client.version &&
+    server.distribution === client.distribution && common.distribution === server.distribution &&
+    supportedDistribution && serverBinary && clientBinary;
   const processSummary = processState;
   const allChecksPassed = snapshot.verified && exactContext(env, platform, uid) && cluster.succeeded && clusterSummary.valid &&
     clusterSummary.activeCount === 0 && clusterSummary.portAssignmentsUnique && processSummary.noneDetected && listeners.readable &&
-    listeners.occupiedRelevantPortCount === 0 && server.valid && client.valid && common.valid && runnerArchitecture !== null && packageChecks.integrityClean &&
+    listeners.occupiedRelevantPortCount === 0 && serverRaw.succeeded && clientRaw.succeeded && commonRaw.succeeded &&
+    server.valid && server.installed && server.postgres16 && client.valid && client.installed && client.postgres16 &&
+    common.valid && common.installed && common.versionRecognized && hostRelease.valid && verifiedBuild &&
+    runnerArchitecture !== null && packageChecks.integrityClean &&
     clusterTool.file.inspected && clusterTool.file.canonicalPath && clusterTool.file.regularNonSymlink && clusterTool.file.rootOwned &&
     clusterTool.file.executable && clusterTool.file.notGroupOrWorldWritable && clusterTool.ownerQuerySucceeded &&
     clusterTool.ownerUnique && clusterTool.expectedPackage && clusterTool.exactExpectedPath && clusterTool.ownerArchitectureMatchesRunner &&
@@ -559,9 +631,18 @@ async function collectRunnerPreflightInternal({
     packages: { ...packageChecks, clusterInventoryUtility: { querySucceeded: commonRaw.succeeded, outputLineCount: commonRaw.stdout.split(/\r?\n/u).filter((line) => line.trim()).length, installed: common.installed, version: common.version } },
     packageVersions: { server: server.version, client: client.version, common: common.version, bothInstalled: server.installed && client.installed && common.installed },
     packageArchitecture: { querySucceeded: architectureRaw.succeeded, recognized: Boolean(runnerArchitecture), value: runnerArchitecture },
+    hostOperatingSystem: { releaseFileRead: osReleaseRaw.ok, ubuntuNobleVerified: hostRelease.valid },
     clusterInventoryUtility: clusterTool,
     binaries,
     temporaryDirectory: temp,
+    postgresBuild: {
+      recognized: server.versionRecognized && client.versionRecognized && server.major === 16 && client.major === 16 &&
+        server.version === client.version && server.distribution === client.distribution,
+      acceptanceSuitable: verifiedBuild,
+      major: server.versionRecognized && server.major === 16 ? 16 : null,
+      distribution: server.distribution,
+      snapshotNotAccepted: server.distribution === "pgdg-snapshot"
+    },
     tools: {
       postgres16BinarySetCompatible: Object.values(binaries).every((item) =>
         (item.metadataOnly ? item.packageVersionOnly : item.postgresMajor === 16 && item.versionMatchesPackage) &&
@@ -599,3 +680,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
     process.exitCode = 1;
   });
 }
+

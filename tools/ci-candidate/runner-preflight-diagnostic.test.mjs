@@ -5,9 +5,15 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import test from "node:test";
 import {
+  classifyDpkgAuditResult, classifyDpkgVerifyResult, getVerifiedPostgres16Build,
+  parseDpkgPackageRecord, parseDpkgVerifyOutput, parsePostgresPackageVersion
+} from "./postgres-package-evidence.mjs";
+import { isVerifiedPostgres16Build } from "./run-event-engine-postgres.mjs";
+import {
   collectRunnerPreflight,
   parseClusterInventory,
   parsePackageOwner,
+  packageMetadataStatus,
   parsePackageState,
   parsePostgresVersion,
   summarizeListeners,
@@ -15,11 +21,13 @@ import {
   unexpectedFailureReport
 } from "./runner-preflight-diagnostic.mjs";
 
-const baseCommit = "bcf48333f0e63a7516cdd62515a0810ce8e93862";
-const baseTree = "fa892f84b56de78f4ddc6a0b35df0abf9ab99ba3";
+const baseCommit = "bf357ff43c0ad7ead2a7c5930bbf42c3cafe84d1";
+const baseTree = "6d3180b46afbf647c7b105c8085c30582a1838ca";
 const candidateCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const version = "16.16-0ubuntu0.24.04.1";
 const expectedChangedPaths = [
+  "tools/ci-candidate/postgres-package-evidence.mjs",
+  "tools/ci-candidate/run-event-engine-postgres.mjs",
   "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json",
   "tools/ci-candidate/runner-preflight-diagnostic.mjs",
   "tools/ci-candidate/runner-preflight-diagnostic.test.mjs"
@@ -36,7 +44,9 @@ function fakeStat({ file = false, directory = false, symlink = false, uid = 0, m
   };
 }
 
-function syntheticRun({ failInitdbOwner = false } = {}) {
+function syntheticRun({ failInitdbOwner = false,
+  integrityResult = { succeeded: true, exitCode: 0, stdout: "", stderr: "" },
+  auditResult = { succeeded: true, exitCode: 0, stdout: "", stderr: "" } } = {}) {
   const calls = [];
   const expectedOpts = {
     initdb: "--pwfile --auth-local --auth-host --encoding --locale",
@@ -48,7 +58,8 @@ function syntheticRun({ failInitdbOwner = false } = {}) {
     if (command === "/usr/bin/git" && args.join(" ") === "rev-parse HEAD^") return { succeeded: true, stdout: `${baseCommit}\n` };
     if (command === "/usr/bin/git" && args.join(" ") === `rev-parse ${baseCommit}^{tree}`) return { succeeded: true, stdout: `${baseTree}\n` };
     if (command === "/usr/bin/git" && args[0] === "diff-tree") {
-      return { succeeded: true, stdout: expectedChangedPaths.map((item) => `M\t${item}`).join("\n") + "\n" };
+      return { succeeded: true, stdout: expectedChangedPaths.map((item) =>
+        `${item.endsWith("postgres-package-evidence.mjs") ? "A" : "M"}\t${item}`).join("\n") + "\n" };
     }
     if (command === "/usr/bin/pg_lsclusters") return { succeeded: true, stdout: "16 main 5432 down postgres /var/lib/postgresql/16/main /var/log/postgresql/postgresql-16-main.log\n" };
     if (command === "/usr/bin/dpkg-query" && args[0] === "-W") {
@@ -62,7 +73,8 @@ function syntheticRun({ failInitdbOwner = false } = {}) {
       const qualifier = binary === "initdb" ? ":amd64" : "";
       return { succeeded: true, stdout: `${pkg}${qualifier}: ${filename}\n` };
     }
-    if (command === "/usr/bin/dpkg" && args[0] === "--verify") return { succeeded: true, stdout: "", stderr: "" };
+    if (command === "/usr/bin/dpkg" && args[0] === "--verify-format=rpm") return integrityResult;
+    if (command === "/usr/bin/dpkg" && args[0] === "--audit") return auditResult;
     if (command === "/usr/bin/dpkg" && args[0] === "--print-architecture") return { succeeded: true, stdout: "amd64\n" };
     const name = command.split(/[\\/]/u).at(-1);
     if (["initdb", "pg_ctl", "postgres", "psql"].includes(name) && args[0] === "--version") {
@@ -88,6 +100,7 @@ function syntheticFs({ postgresProcess = false, unavailableProcessExe = false } 
     readFile: async (filename, encoding) => {
       if (filename === "/proc/42/comm") return "postgres\n";
       if (filename === "/proc/net/tcp" || filename === "/proc/net/tcp6") return "  sl local_address rem_address st\n";
+      if (filename === "/etc/os-release") return 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
       return defaultFs.readFile(filename, encoding);
     },
     lstat: async (filename) => {
@@ -128,11 +141,76 @@ test("package owner parser accepts only one exact expected owner and validates a
 });
 
 test("package state and tool versions require matching, verified Ubuntu PostgreSQL 16 builds", () => {
-  assert.deepEqual(parsePackageState(`installed|${version}\n`), { valid: true, installed: true, version });
+  const parsed = parsePackageState(`installed|${version}\n`);
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.installed, true);
+  assert.equal(parsed.status, "installed");
+  assert.equal(parsed.version, version);
+  assert.equal(parsed.distribution, "ubuntu-noble");
+  assert.equal(parsed.postgres16, true);
   assert.equal(parsePackageState("unpacked|16.16-0ubuntu0.24.04.1").installed, false);
   assert.equal(parsePostgresVersion(`initdb (PostgreSQL) 16.16 (Ubuntu ${version})`, version).valid, true);
   assert.equal(parsePostgresVersion("initdb (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.2)", version).valid, false);
   assert.equal(parsePostgresVersion("initdb (PostgreSQL) 17.1", version).valid, false);
+});
+
+test("PGDG snapshots remain recognized for diagnostics but fail acceptance suitability", () => {
+  const snapshot = "16.16-1~20261129.0604.gc40b7879013.pgdg+1";
+  assert.equal(parsePostgresPackageVersion(snapshot).recognized, true);
+  assert.equal(parsePostgresPackageVersion(snapshot).distribution, "pgdg-snapshot");
+  assert.equal(getVerifiedPostgres16Build(
+    `postgres (PostgreSQL) 16.16 (Ubuntu ${snapshot})`,
+    `psql (PostgreSQL) 16.16 (Ubuntu ${snapshot})`,
+    `installed|${snapshot}`, `installed|${snapshot}`,
+    'ID=ubuntu\nVERSION_ID="24.04"\n', "installed|297.pgdg24.04+1"
+  ), null);
+  assert.equal(packageMetadataStatus({ succeeded: true }, parseDpkgPackageRecord("broken metadata")), "package_metadata_unreadable");
+});
+
+test("acceptance runner shares strict stable-build suitability and rejects unapproved snapshots", () => {
+  const pgdg = "16.16-1.pgdg24.04+1";
+  const snapshot = "16.16-1~20261129.0604.gc40b7879013.pgdg+1";
+  const noble = 'ID=ubuntu\nVERSION_ID="24.04"\n';
+  assert.equal(isVerifiedPostgres16Build(
+    `postgres (PostgreSQL) 16.16 (Ubuntu ${pgdg})`, `psql (PostgreSQL) 16.16 (Ubuntu ${pgdg})`,
+    `installed|${pgdg}`, `installed|${pgdg}`, noble, "installed|297.pgdg24.04+1"
+  ), true);
+  assert.equal(isVerifiedPostgres16Build(
+    `postgres (PostgreSQL) 16.16 (Ubuntu ${snapshot})`, `psql (PostgreSQL) 16.16 (Ubuntu ${snapshot})`,
+    `installed|${snapshot}`, `installed|${snapshot}`, noble, "installed|297.pgdg24.04+1"
+  ), false);
+  assert.equal(isVerifiedPostgres16Build(
+    `postgres (PostgreSQL) 16.16 (Ubuntu ${pgdg})`, `psql (PostgreSQL) 16.16 (Ubuntu ${pgdg})`,
+    `installed|${pgdg}`, `installed|${pgdg}`, 'ID=ubuntu\nVERSION_ID="22.04"\n', "installed|297.pgdg24.04+1"
+  ), false);
+});
+
+test("bounded dpkg verification classifier distinguishes findings from command failures", () => {
+  const parsed = parseDpkgVerifyOutput("??5?????? /usr/lib/postgresql/16/bin/postgres\nmissing c /usr/bin/psql\n");
+  assert.deepEqual(parsed, {
+    valid: true, lineCount: 2, missingCount: 1, failedCheckCount: 1, indeterminateCount: 0, unparsedCount: 0
+  });
+  assert.equal(classifyDpkgVerifyResult({ succeeded: true, exitCode: 0, stdout: "", stderr: "" }).result, "clean");
+  assert.equal(classifyDpkgVerifyResult({ succeeded: false, failureKind: "timeout", stdout: "", stderr: "" }).result, "timeout");
+  assert.equal(classifyDpkgVerifyResult({ succeeded: false, failureKind: "execution_error", stdout: "", stderr: "" }).result, "execution_failure");
+  assert.equal(classifyDpkgVerifyResult({ succeeded: false, exitCode: 1,
+    stdout: "??5?????? /usr/lib/postgresql/16/bin/postgres\n", stderr: "" }).result, "integrity_discrepancy");
+  assert.equal(classifyDpkgVerifyResult({ succeeded: false, exitCode: 1, stdout: "", stderr: "" }).result, "nonzero_exit_without_evidence");
+  assert.equal(classifyDpkgVerifyResult({ succeeded: false, exitCode: 2, stdout: "private detail", stderr: "" }).result, "nonzero_exit");
+  assert.equal(classifyDpkgVerifyResult({ succeeded: true, exitCode: 0, stdout: "unrecognised output", stderr: "" }).result, "unparsed_output");
+  assert.equal(classifyDpkgAuditResult({ succeeded: true, exitCode: 0, stdout: "", stderr: "" }).result, "clean");
+  assert.equal(classifyDpkgAuditResult({ succeeded: true, exitCode: 0, stdout: "private audit metadata", stderr: "" }).result, "metadata_audit_findings");
+  assert.equal(classifyDpkgAuditResult({ succeeded: false, failureKind: "timeout", stdout: "", stderr: "" }).result, "timeout");
+});
+
+test("package query outcomes keep missing, malformed, timeout and execution failures distinct", () => {
+  const installed = parseDpkgPackageRecord(`installed|${version}`);
+  const malformed = parseDpkgPackageRecord("private malformed package metadata");
+  assert.equal(packageMetadataStatus({ succeeded: true }, installed), "package_state_read");
+  assert.equal(packageMetadataStatus({ succeeded: true }, malformed), "package_metadata_unreadable");
+  assert.equal(packageMetadataStatus({ succeeded: false, failureKind: "timeout" }, malformed), "query_timeout");
+  assert.equal(packageMetadataStatus({ succeeded: false, failureKind: "execution_error" }, malformed), "query_execution_failure");
+  assert.equal(packageMetadataStatus({ succeeded: false, exitCode: 1, failureKind: "nonzero_exit" }, malformed), "query_nonzero_exit");
 });
 
 test("unexpected assembly ReferenceErrors report only sanitized source coordinates", () => {
@@ -184,7 +262,7 @@ test("workflow is manual, read-only and diagnostic-only with no database accepta
   assert.match(workflow, /nodeRuntimeVerified/u);
   assert.match(workflow, /github\.ref == 'refs\/heads\/codex\/ci-development-commissioning-2026-11-26'/u);
   assert.doesNotMatch(workflow, /run-event-engine-postgres\.mjs|migrate\.js|DATABASE_URL|secrets\.|render\.com|upload-artifact/u);
-  assert.doesNotMatch(source, /pg\.Client|pg_ctlcluster|systemctl|apt-get|CREATE DATABASE|run-event-engine-postgres\.mjs/u);
+  assert.doesNotMatch(source, /pg\.Client|pg_ctlcluster|systemctl|apt-get|CREATE DATABASE|import\s*\([^)]*run-event-engine-postgres/u);
   assert.match(source, /databaseAcceptanceInvoked: false/u);
   assert.match(source, /databaseConnectionAttempted: false/u);
   assert.match(source, /tlsRuntimeNotTested: true/u);
@@ -194,6 +272,10 @@ test("workflow is manual, read-only and diagnostic-only with no database accepta
   assert.equal(diagnosticCommandIsAllowed("/usr/lib/postgresql/16/bin/pg_ctl", ["start", "-D", "/tmp/db"]), false);
   assert.equal(diagnosticCommandIsAllowed("/usr/lib/postgresql/16/bin/psql", ["postgresql://anything"]), false);
   assert.equal(diagnosticCommandIsAllowed("/usr/bin/apt-get", ["install", "postgresql-16"]), false);
+  assert.equal(diagnosticCommandIsAllowed("/usr/bin/dpkg", ["--verify-format=rpm", "--verify", "postgresql-16", "postgresql-client-16", "postgresql-common"]), true);
+  assert.equal(diagnosticCommandIsAllowed("/usr/bin/dpkg", ["--audit", "postgresql-16", "postgresql-client-16", "postgresql-common"]), true);
+  assert.equal(diagnosticCommandIsAllowed("/usr/bin/dpkg", ["--install", "postgresql.deb"]), false);
+  assert.equal(diagnosticCommandIsAllowed("/usr/bin/dpkg", ["--configure", "--pending"]), false);
 });
 
 test("read-only diagnostics collect independent package and file checks after an owner mismatch", async () => {
@@ -260,6 +342,50 @@ test("full synthetic preflight aggregates runner checks but cannot enter databas
   assert.equal(report.productionConnectionUsed, false);
   assert.equal(synthetic.calls.some((call) => call[0].endsWith("/psql") && call.length > 1 && call[1] !== "--version"), false);
   assert.equal(synthetic.calls.some((call) => call[0].endsWith("/pg_ctl") && call[1] !== "--version" && call[1] !== "--help"), false);
+});
+
+test("preflight reports bounded package integrity and audit outcomes without raw output", async () => {
+  const scenarios = [
+    {
+      options: { integrityResult: { succeeded: false, exitCode: 1, stdout: "??5?????? /private/runner/path/postgres\n", stderr: "private diagnostic detail" } },
+      verify: "integrity_discrepancy", audit: "clean"
+    },
+    {
+      options: { integrityResult: { succeeded: false, failureKind: "timeout", failureCode: "ETIMEDOUT", stdout: "", stderr: "private timeout" } },
+      verify: "timeout", audit: "clean"
+    },
+    {
+      options: { integrityResult: { succeeded: false, failureKind: "execution_error", failureCode: "EACCES", stdout: "", stderr: "private execution error" } },
+      verify: "execution_failure", audit: "clean"
+    },
+    {
+      options: { auditResult: { succeeded: true, exitCode: 0, stdout: "package metadata has a private path", stderr: "" } },
+      verify: "clean", audit: "metadata_audit_findings"
+    }
+  ];
+  for (const scenario of scenarios) {
+    const synthetic = syntheticRun(scenario.options);
+    const report = await collectRunnerPreflight({
+      env: {
+        GITHUB_ACTIONS: "true", RUNNER_OS: "Linux", GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_REPOSITORY: "DanCot-Stack/breakdish",
+        GITHUB_REF: "refs/heads/codex/ci-development-commissioning-2026-11-26",
+        GITHUB_SHA: candidateCommit, RUNNER_TEMP: "/tmp/runner-temp"
+      },
+      platform: "linux", uid: 1001, run: synthetic.run, fsApi: syntheticFs(), candidateRoot: repoRoot
+    });
+    assert.equal(report.allIndependentChecksCollected, true);
+    assert.equal(report.packages.integrity.result, scenario.verify);
+    assert.equal(report.packages.metadataAudit.result, scenario.audit);
+    assert.equal(report.runnerEnvironmentChecksPassed, false);
+    assert.equal(report.databaseAcceptanceInvoked, false);
+    assert.equal(report.databaseConnectionAttempted, false);
+    assert.equal(report.databaseInitialized, false);
+    assert.equal(report.postgresStarted, false);
+    assert.equal(report.migrationsExecuted, false);
+    assert.equal(report.productionConnectionUsed, false);
+    assert.doesNotMatch(JSON.stringify(report), /private\/runner|private diagnostic detail|private timeout|private execution error|private path/u);
+  }
 });
 
 test("wrong execution context stops before inspecting the host", async () => {
@@ -371,3 +497,4 @@ test("a detected PostgreSQL process is reported without exposing process details
     assert.equal(report.productionConnectionUsed, false);
   }
 });
+

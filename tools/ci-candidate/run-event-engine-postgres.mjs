@@ -8,6 +8,9 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  classifyDpkgAuditResult, classifyDpkgVerifyResult, getVerifiedPostgres16Build
+} from "./postgres-package-evidence.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const projectRoot = path.resolve(path.dirname(scriptPath), "../..");
@@ -72,19 +75,8 @@ export function summarizePostgresClusterInventory(output) {
   return { valid: true, count: lines.length, activeCount };
 }
 
-export function isVerifiedPostgres16Build(serverOutput, clientOutput, serverPackageInfo, clientPackageInfo) {
-  const server = String(serverOutput).trim().match(/^postgres \(PostgreSQL\) (16\.\d+) \(Ubuntu (16\.\d+-0ubuntu0\.24\.04\.\d+)\)$/u);
-  const client = String(clientOutput).trim().match(/^psql \(PostgreSQL\) (16\.\d+) \(Ubuntu (16\.\d+-0ubuntu0\.24\.04\.\d+)\)$/u);
-  const parsePackage = (info) => {
-    const fields = String(info).trim().split("|");
-    return fields.length === 2 && fields[0] === "installed" &&
-      /^16\.\d+-0ubuntu0\.24\.04\.\d+$/u.test(fields[1]) ? fields[1] : null;
-  };
-  const serverPackage = parsePackage(serverPackageInfo);
-  const clientPackage = parsePackage(clientPackageInfo);
-  return Boolean(server && client && serverPackage && clientPackage &&
-    serverPackage === clientPackage && server[1] === client[1] &&
-    server[2] === serverPackage && client[2] === clientPackage);
+export function isVerifiedPostgres16Build(serverOutput, clientOutput, serverPackageInfo, clientPackageInfo, osRelease, commonPackageInfo) {
+  return getVerifiedPostgres16Build(serverOutput, clientOutput, serverPackageInfo, clientPackageInfo, osRelease, commonPackageInfo) !== null;
 }
 
 export function isSafeTlsLoopbackTarget(connectionString) {
@@ -270,6 +262,8 @@ async function verifyPostgres16Runner() {
   };
   const serverPackage = await packageInfo("postgresql-16");
   const clientPackage = await packageInfo("postgresql-client-16");
+  const commonPackage = await packageInfo("postgresql-common");
+  const osRelease = await readFile("/etc/os-release", "utf8");
 
   const binaries = [
     ["initdb", "postgresql-16"],
@@ -290,10 +284,21 @@ async function verifyPostgres16Runner() {
       "runner-preflight-package-owner-" + name);
   }
 
-  const integrity = await run("/usr/bin/dpkg", ["--verify", "postgresql-16", "postgresql-client-16"], {
-    label: "postgres-package-integrity", timeoutMs: 10_000, env: probeEnvironment
+  const integrity = await run("/usr/bin/dpkg", ["--verify-format=rpm", "--verify", "postgresql-16", "postgresql-client-16", "postgresql-common"], {
+    label: "postgres-package-integrity", timeoutMs: 30_000, env: probeEnvironment
   });
-  assert(integrity.code === 0 && integrity.stdout.trim() === "" && integrity.stderr.trim() === "",
+  const integrityEvidence = classifyDpkgVerifyResult({
+    succeeded: integrity.code === 0, exitCode: integrity.code, signal: integrity.signal,
+    failureKind: integrity.signal ? "timeout" : undefined, stdout: integrity.stdout, stderr: integrity.stderr
+  });
+  const metadataAuditRaw = await run("/usr/bin/dpkg", ["--audit", "postgresql-16", "postgresql-client-16", "postgresql-common"], {
+    label: "postgres-package-metadata-audit", timeoutMs: 10_000, env: probeEnvironment
+  });
+  const metadataAudit = classifyDpkgAuditResult({
+    succeeded: metadataAuditRaw.code === 0, exitCode: metadataAuditRaw.code, signal: metadataAuditRaw.signal,
+    failureKind: metadataAuditRaw.signal ? "timeout" : undefined, stdout: metadataAuditRaw.stdout, stderr: metadataAuditRaw.stderr
+  });
+  assert(integrityEvidence.clean && metadataAudit.clean,
     "runner-preflight-package-integrity");
 
   const serverVersion = await run(path.join(pgBin, "postgres"), ["--version"], {
@@ -303,7 +308,7 @@ async function verifyPostgres16Runner() {
     label: "postgres-client-version", timeoutMs: 3_000, env: probeEnvironment
   });
   assert(serverVersion.code === 0 && clientVersion.code === 0 &&
-    isVerifiedPostgres16Build(serverVersion.stdout, clientVersion.stdout, serverPackage, clientPackage),
+    isVerifiedPostgres16Build(serverVersion.stdout, clientVersion.stdout, serverPackage, clientPackage, osRelease, commonPackage),
     "runner-preflight-postgresql16-build");
 
   console.log("postgresRunnerPreflight=verified postgresMajor=16 preexistingClusterDetected=" +
@@ -1057,3 +1062,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
     process.exitCode=1;
   });
 }
+

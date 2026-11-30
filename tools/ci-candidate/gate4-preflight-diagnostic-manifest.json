@@ -1,18 +1,28 @@
 {
-  "baseCommit": "bcf48333f0e63a7516cdd62515a0810ce8e93862",
-  "baseTree": "fa892f84b56de78f4ddc6a0b35df0abf9ab99ba3",
+  "baseCommit": "bf357ff43c0ad7ead2a7c5930bbf42c3cafe84d1",
+  "baseTree": "6d3180b46afbf647c7b105c8085c30582a1838ca",
   "files": [
     {
+      "path": "tools/ci-candidate/postgres-package-evidence.mjs",
+      "sha256": "80706843e36a2c6b48d0323ba614bc3e5851617ef86706d17145f774fc4b908a"
+    },
+    {
+      "path": "tools/ci-candidate/run-event-engine-postgres.mjs",
+      "sha256": "41ca59f0e409f39b1c2a59502fc463554ef8087f6c9081774a3075794932e539"
+    },
+    {
       "path": "tools/ci-candidate/runner-preflight-diagnostic.mjs",
-      "sha256": "d5fadaa964bd2106b816cf392ba187c492b3ec230a47d8825fea8196330a320a"
+      "sha256": "c2546b2029149011123398eadf94cbc42f7a1accc44f949860f77bd0817a3f23"
     },
     {
       "path": "tools/ci-candidate/runner-preflight-diagnostic.test.mjs",
-      "sha256": "a58a1fde46d555dc9fcd614a15d75061fb986d501585020f411bc73d7f5ab483"
+      "sha256": "6ac307bca743d55b29131d28c8fdd611d245caadd98d8482ac162f4bb9bbe79c"
     }
   ],
   "paths": [
     "tools/ci-candidate/gate4-preflight-diagnostic-manifest.json",
+    "tools/ci-candidate/postgres-package-evidence.mjs",
+    "tools/ci-candidate/run-event-engine-postgres.mjs",
     "tools/ci-candidate/runner-preflight-diagnostic.mjs",
     "tools/ci-candidate/runner-preflight-diagnostic.test.mjs"
   ]
