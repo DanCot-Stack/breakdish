@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Verified account welcome and setup for BREAK DISH players.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Account Activation &amp; Welcome | BREAK DISH</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="homepage.css">
+  <link rel="stylesheet" href="account-journey.css">
+  <script src="script.js" defer></script>
+</head>
+<body class="public-home-body account-journey-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header public-home-header">
+    <a class="brand public-home-brand" href="index.html#home" aria-label="BREAK DISH, Home of Pool"><img class="brand-emblem" src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="116" height="116"><span class="brand-wordmark"><strong>BREAK DISH</strong><small>HOME OF POOL</small></span></a>
+    <div class="header-controls"><div class="header-account-actions public-home-actions" role="group" aria-label="Account access"><a class="header-login home-login" href="login.html">Log In</a><a class="header-signup home-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav public-home-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="join-league.html#league-directory">Leagues</a><a href="events.html">Flyers</a><a href="events.html">Tournaments</a><a href="live-matches.html">Match Centre</a><a href="player-statistics.html">Player Stats</a><a href="player-pro.html">Player Pro</a><a href="terms.html">Rules</a><div class="nav-account-section" data-nav-account-section hidden><a href="player-statistics.html?tab=info" data-nav-mobile-account>My Account</a></div></nav>
+  </header>
+  <main id="main" class="account-journey-main activation-layout" data-account-activation-page aria-labelledby="activation-title">
+    <section class="activation-hero">
+      <p class="journey-kicker">ACCOUNT ACTIVATION / WELCOME</p>
+      <div class="activation-heading"><span class="journey-check" aria-hidden="true">✓</span><div><h1 id="activation-title">Welcome to <em>BREAK DISH.</em></h1><p>Hello, <strong data-activation-player-name>Your player name appears after verified sign-in</strong>.</p></div></div>
+      <p class="activation-intro">Your account setup and verification status are checked against your authenticated BREAK DISH session. No account details are shown until that check succeeds.</p>
+      <p class="journey-status activation-status" data-activation-status role="status" aria-live="polite" aria-atomic="true">Checking your verified account…</p>
+      <button class="journey-button journey-button-secondary" type="button" data-activation-retry hidden>Check again</button>
+      <a class="journey-button journey-button-primary" data-activation-login href="login.html?email-verified=1" hidden>Sign in to continue <span aria-hidden="true">→</span></a>
+    </section>
+    <section class="activation-content" data-activation-content hidden>
+      <div class="activation-verified-banner"><span aria-hidden="true">✓</span><div><strong>Verified account session confirmed</strong><small>This status comes from the signed-in account service.</small></div></div>
+      <section class="journey-panel activation-setup-panel" aria-labelledby="setup-title"><div class="journey-panel-heading"><span class="journey-panel-icon" aria-hidden="true">▣</span><div><p class="journey-kicker">GET STARTED</p><h2 id="setup-title">Complete your setup</h2></div></div>
+        <div class="activation-steps">
+          <article class="activation-step"><span class="activation-step-number">01</span><h3>Complete your profile</h3><p>Add the player details currently supported by your account.</p><a class="journey-button journey-button-primary" href="player-statistics.html?tab=info">Complete your profile <span aria-hidden="true">→</span></a></article>
+          <article class="activation-step"><span class="activation-step-number">02</span><h3>Review membership information</h3><p>See the current availability of Player Pro account features.</p><a class="journey-button journey-button-secondary" href="player-pro-membership.html">Membership Centre <span aria-hidden="true">→</span></a></article>
+          <article class="activation-step"><span class="activation-step-number">03</span><h3>Explore your player records</h3><p>Open your own account statistics and match history.</p><a class="journey-button journey-button-secondary" href="player-statistics.html">My statistics <span aria-hidden="true">→</span></a></article>
+          <article class="activation-step"><span class="activation-step-number">04</span><h3>Explore competitions</h3><p>Browse available leagues and Flyers.</p><a class="journey-button journey-button-secondary" href="events.html">View competitions <span aria-hidden="true">→</span></a></article>
+        </div>
+      </section>
+      <div class="activation-quick-links"><a href="player-statistics.html?tab=info">My Account — Player Info</a><a href="match.html?status=completed">Match history</a><a href="contact.html">Player support</a></div>
+      <p class="journey-availability-note">Email verification does not create a Player Pro entitlement or enable payment features. Any membership information remains subject to the current release.</p>
+    </section>
+  </main>
+  <footer class="account-journey-footer"><a href="index.html#home"><img src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="42" height="42"><span>BREAK DISH · HOME OF POOL</span></a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></footer>
+</body>
+</html>

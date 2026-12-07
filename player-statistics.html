@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="View your own BREAK DISH competitive and Practice statistics.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Player Profile & Statistics | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="homepage.css">
+  <link rel="stylesheet" href="account-journey.css">
+  <script src="script.js" defer></script>
+  <script type="module" src="player-statistics-page.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body class="public-home-body account-journey-page" data-breakdish-local-static-preview="player-profile">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header public-home-header">
+    <a class="brand public-home-brand" href="index.html#home" aria-label="BREAK DISH, Home of Pool"><img class="brand-emblem" src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="116" height="116"><span class="brand-wordmark"><strong>BREAK DISH</strong><small>HOME OF POOL</small></span></a>
+    <div class="header-controls"><div class="header-account-actions public-home-actions" role="group" aria-label="Account access"><a class="header-login home-login" href="login.html">Log In</a><a class="header-signup home-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav public-home-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="join-league.html#league-directory">Leagues</a><a href="events.html">Flyers</a><a href="events.html">Tournaments</a><a href="live-matches.html">Match Centre</a><a href="player-statistics.html">Player Stats</a><a href="player-pro.html">Player Pro</a><a href="terms.html">Rules</a><div class="nav-account-section" data-nav-account-section hidden><a href="player-statistics.html?tab=info" data-nav-mobile-account>My Account</a></div></nav>
+  </header>
+  <main id="main" class="guide-main player-statistics-page unified-player-profile" data-player-statistics-page>
+    <section class="guide-hero statistics-hero"><div class="section-kicker">BREAK DISH / PLAYER CAREER</div><h1>PLAYER <em>PROFILE.</em></h1><p>Your identity, verified playing record and upcoming fixtures. Practice remains separate from competitive results.</p></section>
+    <section class="guide-content statistics-content" aria-labelledby="statistics-heading">
+      <div class="section-heading"><div><div class="section-kicker">YOUR ACCOUNT</div><h2 id="statistics-heading">CAREER <span>RECORD.</span></h2></div><p>See your saved player details, results and upcoming fixtures. Practice stays separate from competitive records.</p></div>
+      <p class="form-status" data-profile-static-preview-banner role="status" aria-live="polite" aria-atomic="true" hidden></p>
+      <p class="form-status" data-statistics-status role="status" aria-live="polite" aria-atomic="true">Checking your secure session…</p>
+      <a class="button button-gold statistics-login" data-statistics-login href="login.html?next=player-statistics.html" hidden>Sign in to continue <span aria-hidden="true">↗</span></a>
+      <div class="unified-profile-dashboard" data-statistics-content hidden>
+        <section class="player-profile-card" aria-label="Signed-in player profile">
+          <div class="player-profile-avatar" data-player-avatar aria-hidden="true">BD</div>
+          <img class="player-profile-photo" data-player-photo alt="" hidden>
+          <div class="player-profile-identity"><div class="section-kicker">REGISTERED PLAYER</div><h2 data-player-name>Player</h2><p data-player-id></p><p class="player-profile-teams" data-player-teams>No current team registration is listed.</p><p data-player-biography hidden></p><p data-player-location hidden></p></div>
+          <div class="player-profile-owner-actions" data-player-owner-controls hidden aria-label="Your account controls">
+            <a class="button button-gold" href="player-statistics.html?tab=info">Edit Profile</a>
+            <a class="button button-quiet" href="player-statistics.html?tab=settings">Account Settings</a>
+            <a class="button button-quiet" href="player-statistics.html?tab=privacy">Privacy &amp; Security</a>
+            <button class="button button-quiet" type="button" data-profile-logout>Log Out</button>
+            <p class="form-status" data-profile-logout-status role="status" aria-live="polite" aria-atomic="true" hidden></p>
+          </div>
+        </section>
+        <p class="player-profile-privacy" data-profile-privacy-note>Your profile is private to you in this release. Public profile sharing is not available yet.</p>
+        <div class="player-profile-tabs" role="tablist" aria-label="Player account sections" data-player-tabs>
+          <button id="player-tab-overview" type="button" role="tab" aria-selected="true" aria-controls="player-panel-overview" data-player-tab="overview">Overview</button>
+          <button id="player-tab-info" type="button" role="tab" aria-selected="false" aria-controls="player-panel-info" data-player-tab="info" tabindex="-1">Player Info</button>
+          <button id="player-tab-membership" type="button" role="tab" aria-selected="false" aria-controls="player-panel-membership" data-player-tab="membership" tabindex="-1">My Membership</button>
+          <button id="player-tab-statistics" type="button" role="tab" aria-selected="false" aria-controls="player-panel-statistics" data-player-tab="statistics" tabindex="-1">Player Statistics</button>
+          <button id="player-tab-history" type="button" role="tab" aria-selected="false" aria-controls="player-panel-history" data-player-tab="history" tabindex="-1">Match History</button>
+          <button id="player-tab-head-to-head" type="button" role="tab" aria-selected="false" aria-controls="player-panel-head-to-head" data-player-tab="head-to-head" tabindex="-1">Head-to-Head</button>
+          <button id="player-tab-practice" type="button" role="tab" aria-selected="false" aria-controls="player-panel-practice" data-player-tab="practice" tabindex="-1">Practice Matches</button>
+          <button id="player-tab-achievements" type="button" role="tab" aria-selected="false" aria-controls="player-panel-achievements" data-player-tab="achievements" tabindex="-1">Achievements</button>
+          <button id="player-tab-events" type="button" role="tab" aria-selected="false" aria-controls="player-panel-events" data-player-tab="events" tabindex="-1">My Flyers &amp; Competitions</button>
+          <button id="player-tab-league" type="button" role="tab" aria-selected="false" aria-controls="player-panel-league" data-player-tab="league" tabindex="-1">League Stats</button>
+          <button id="player-tab-tournament" type="button" role="tab" aria-selected="false" aria-controls="player-panel-tournament" data-player-tab="tournament" tabindex="-1">Tournament Stats</button>
+          <button id="player-tab-venue" type="button" role="tab" aria-selected="false" aria-controls="player-panel-venue" data-player-tab="venue" tabindex="-1">Venue Stats</button>
+          <button id="player-tab-settings" type="button" role="tab" aria-selected="false" aria-controls="player-panel-settings" data-player-tab="settings" tabindex="-1">Account Settings</button>
+          <button id="player-tab-privacy" type="button" role="tab" aria-selected="false" aria-controls="player-panel-privacy" data-player-tab="privacy" tabindex="-1">Privacy &amp; Security</button>
+        </div>
+        <section id="player-panel-info" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-info" data-player-panel="info" hidden>
+          <section class="statistics-section" aria-labelledby="player-info-heading">
+            <div class="statistics-section-heading"><div class="section-kicker">YOUR ACCOUNT</div><h3 id="player-info-heading">PLAYER INFO</h3></div>
+            <p>Update the player details saved with your account. Your email address and sign-in details stay private.</p>
+            <form class="contact-form profile-form" data-player-info-form>
+              <label for="player-info-display-name">Display name</label>
+              <input id="player-info-display-name" name="displayName" type="text" autocomplete="nickname" maxlength="80" required>
+              <label for="player-info-location">Town or area <span class="optional-label">OPTIONAL</span></label>
+              <input id="player-info-location" name="location" type="text" autocomplete="address-level2" maxlength="120" placeholder="Town or general area">
+              <label for="player-info-biography">About you <span class="optional-label">OPTIONAL</span></label>
+              <textarea id="player-info-biography" name="biography" rows="4" maxlength="500" placeholder="A short introduction for your player profile"></textarea>
+              <p class="form-status profile-privacy-note" role="note">Your saved details stay private here. Enter a town or general area only, never a home address.</p>
+              <button class="button button-gold form-submit" type="submit">Save Player Info <span aria-hidden="true">↗</span></button>
+              <p class="form-status" data-player-info-status role="status" aria-live="polite" aria-atomic="true">Your saved information is private to your account.</p>
+            </form>
+            <p><a class="button button-quiet" href="player-statistics.html?tab=privacy">Privacy &amp; Security information <span aria-hidden="true">↗</span></a></p>
+          </section>
+        </section>
+        <section id="player-panel-overview" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-overview" data-player-panel="overview">
+          <section class="statistics-section" aria-labelledby="overview-heading"><div class="statistics-section-heading"><div class="section-kicker">YOUR SCHEDULE</div><h3 id="overview-heading">UPCOMING FIXTURES</h3></div><p class="form-status" data-upcoming-status role="status" aria-live="polite">Checking your scheduled matches…</p><div class="player-history-list" data-upcoming-fixtures></div><p><a class="button button-quiet" href="match.html?status=scheduled">View Fixtures <span aria-hidden="true">↗</span></a></p></section>
+          <section class="statistics-section" data-match-notifications aria-labelledby="match-notifications-heading" hidden>
+            <div class="statistics-section-heading"><div class="section-kicker">PRIVATE TO YOUR ACCOUNT</div><h3 id="match-notifications-heading">MATCH NOTIFICATIONS</h3></div>
+            <p>Registered opponents can share confirmed match results with you here. Notifications do not include private contact details.</p>
+            <p class="form-status" data-match-notifications-status role="status" aria-live="polite" aria-atomic="true">Match notifications are not available yet.</p>
+            <div class="player-history-list" data-match-notifications-list></div>
+            <button class="button button-quiet" type="button" data-match-notifications-refresh>Refresh notifications</button>
+          </section>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">PLAYER ACCOUNT</div><h3>YOUR BREAK DISH PROFILE</h3></div><p>Your Player Info, membership, match history, statistics and privacy sections are available from this account navigation. Records appear only when supplied by the verified account services.</p></section>
+        </section>
+        <section id="player-panel-membership" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-membership" data-player-panel="membership" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">PRIVATE ACCOUNT INFORMATION</div><h3>MY MEMBERSHIP</h3></div><p>Membership status, history and availability are shown in the existing Membership Centre. No entitlement or allowance is assumed here.</p><a class="button button-quiet" href="player-pro-membership.html">Open My Membership Centre <span aria-hidden="true">↗</span></a></section>
+        </section>
+        <section id="player-panel-statistics" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-statistics" data-player-panel="statistics" hidden>
+          <section class="statistics-section" aria-labelledby="competitive-heading"><div class="statistics-section-heading"><div class="section-kicker">SINGLES · DOUBLES · TEAM · TOURNAMENT/FLYER</div><h3 id="competitive-heading">OVERALL COMPETITIVE CAREER</h3></div><div data-competitive-summary></div></section>
+          <section class="statistics-section practice-statistics-section" aria-labelledby="casual-singles-heading"><div class="statistics-section-heading"><div class="section-kicker">PRIVATE · NOT OFFICIAL</div><h3 id="casual-singles-heading">CASUAL SINGLES</h3></div><p>Completed Casual Singles matches against guest opponents appear here separately. They do not affect league standings, rankings or registered-player head-to-head records.</p><div data-casual-singles-summary></div><p><a class="button button-quiet" href="match.html?type=casual_singles">Open private Casual Singles history <span aria-hidden="true">↗</span></a></p></section>
+          <p class="statistics-explainer" data-player-trend-note>Recent form and performance charts appear when dated, verified history is available.</p>
+          <section class="statistics-section statistics-capabilities" aria-labelledby="statistics-notes-heading"><div class="statistics-section-heading"><div class="section-kicker">DATA NOTES</div><h3 id="statistics-notes-heading">WHAT IS RECORDED</h3></div><ul data-statistics-notes></ul></section>
+        </section>
+        <section id="player-panel-history" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-history" data-player-panel="history" hidden>
+          <div class="player-history-toolbar"><label for="player-history-format">Competition format</label><select id="player-history-format" data-player-history-format><option value="competitive">All official competitive matches</option><option value="team_league">Team League</option><option value="singles_league">Singles League</option><option value="doubles_league">Doubles League</option><option value="tournament_flyer">Tournament/Flyer</option><option value="money_match">Money Match</option></select><button class="button button-quiet" type="button" data-history-previous disabled>Previous</button><span data-history-page>Page 1</span><button class="button button-quiet" type="button" data-history-next disabled>Next</button></div>
+          <form class="player-history-date-filter" data-history-filter><span>Filter dates (UTC)</span><label>From <input type="date" data-history-from></label><label>To <input type="date" data-history-to></label><button class="button button-quiet" type="submit">Apply dates</button></form>
+          <p class="form-status" data-history-status role="status" aria-live="polite">Match history loads from your own authenticated matches.</p><div class="player-history-list" data-history-list></div>
+        </section>
+        <section id="player-panel-head-to-head" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-head-to-head" data-player-panel="head-to-head" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">COMPETITIVE SINGLES · VERIFIED RESULTS</div><h3>SINGLES HEAD-TO-HEAD</h3></div><p class="statistics-explainer">Finalized official Singles League and Singles Flyer results against one registered player. Team, Doubles, Practice, guest, Shadow/Test and unconfirmed Flyer records are excluded from this view.</p><div class="statistics-breakdown-grid" data-competitive-head-to-head></div></section>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">COMPETITIVE DOUBLES · VERIFIED REGISTERED PARTNERSHIPS</div><h3>DOUBLES HEAD-TO-HEAD</h3></div><p class="statistics-explainer">Finalized official Doubles League and Doubles Flyer results against registered player partnerships. Each actual match and frame remains whole; match wins and losses show the approved 0.5 credit per player separately from actual participation and outcomes. Practice, guest, Shadow/Test and unconfirmed Flyer records are excluded.</p><div class="statistics-breakdown-grid" data-competitive-doubles-head-to-head></div></section>
+        </section>
+        <section id="player-panel-practice" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-practice" data-player-panel="practice" hidden>
+          <section class="statistics-section practice-statistics-section" aria-labelledby="practice-heading"><div class="statistics-section-heading"><div class="section-kicker">SEPARATE NON-COMPETITIVE TOTAL</div><h3 id="practice-heading">PRACTICE STATISTICS</h3></div><p>Eligible completed, played Practice frames appear here only. Dish and Counter Dish are supported. Test-only Practice Matches are excluded from every statistic.</p><div data-practice-summary></div></section>
+          <section class="statistics-section" aria-labelledby="practice-head-to-head-heading"><div class="statistics-section-heading"><div class="section-kicker">PRIVATE PRACTICE RECORD</div><h3 id="practice-head-to-head-heading">HEAD-TO-HEAD</h3></div><p>Completed Practice results against each consenting opponent. Only your own match history is shown.</p><div class="statistics-breakdown-grid" data-practice-head-to-head></div></section>
+          <p class="statistics-explainer">Practice match history is private to you and is separate from competitive statistics.</p>
+            <p class="statistics-explainer">One-Visit Clearance totals appear when available. Race-to-Sets statistics are not yet recorded.</p>
+          <p><a class="button button-quiet" href="match.html?type=practice">Open your private Practice Matches <span aria-hidden="true">↗</span></a></p>
+          <div class="player-history-toolbar"><button class="button button-quiet" type="button" data-practice-previous disabled>Previous</button><span data-practice-page>Page 1</span><button class="button button-quiet" type="button" data-practice-next disabled>Next</button></div>
+          <form class="player-history-date-filter" data-practice-filter><span>Filter Practice dates (UTC)</span><label>From <input type="date" data-practice-from></label><label>To <input type="date" data-practice-to></label><button class="button button-quiet" type="submit">Apply dates</button></form>
+          <p class="form-status" data-practice-history-status role="status" aria-live="polite">Eligible Practice matches appear here only.</p><div class="player-practice-history" data-practice-history></div>
+        </section>
+        <section id="player-panel-achievements" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-achievements" data-player-panel="achievements" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">VERIFIED RECORDS ONLY</div><h3>CAREER ACHIEVEMENTS</h3></div><div data-achievement-summary></div><p class="statistics-explainer">Achievement totals come from saved played frames. Unavailable categories are shown as a dash.</p></section>
+        </section>
+        <section id="player-panel-events" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-events" data-player-panel="events" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">FLYERS &amp; COMPETITIONS</div><h3>MY EVENT MATCH HISTORY</h3></div><p class="statistics-explainer">Only completed or confirmed event match records returned for your authenticated account appear here. Event registrations and organiser permissions are not yet listed in this view.</p><p class="form-status" data-flyer-history-status role="status" aria-live="polite">Your verified Flyer match history is loaded when you open this section.</p><div class="player-history-list" data-flyer-history></div><a class="button button-quiet" href="events.html">Browse published Flyers &amp; Competitions <span aria-hidden="true">↗</span></a></section>
+        </section>
+        <section id="player-panel-league" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-league" data-player-panel="league" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">MATCH-TIME ATTRIBUTION</div><h3>LEAGUE RECORDS</h3></div><div class="statistics-format-grid" data-format-statistics></div><h4>Your team contributions</h4><div class="statistics-breakdown-grid" data-team-contributions></div><h4>Overall results for teams represented</h4><p class="statistics-explainer">Team frame totals are team credits and are not counted as your individual frames. Historical team names remain attached to match-time records.</p><div class="statistics-breakdown-grid" data-team-overall></div><h4>Doubles partnerships</h4><div class="statistics-breakdown-grid" data-doubles-partnerships></div></section>
+        </section>
+        <section id="player-panel-tournament" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-tournament" data-player-panel="tournament" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">TOURNAMENT / FLYER</div><h3>COMPETITION RECORD</h3></div><div data-tournament-summary></div><p class="statistics-explainer">Official Flyer totals include only results confirmed by Event Admin.</p><h4>Provisional Flyer activity</h4><p class="statistics-explainer">Saved frames are shown separately while a match is in progress, awaiting Event Admin, under dispute, or cancelled after saved activity. A cancelled score does not imply a match winner and does not enter competitive career totals.</p><div data-provisional-flyer-summary></div></section>
+        </section>
+        <section id="player-panel-venue" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-venue" data-player-panel="venue" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">VENUE HISTORY</div><h3>VENUE STATISTICS</h3></div><p class="statistics-explainer">Venue-level match statistics are not yet available from the verified data service.</p></section>
+        </section>
+        <section id="player-panel-settings" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-settings" data-player-panel="settings" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">ACCOUNT ACCESS</div><h3>ACCOUNT SETTINGS</h3></div><p>Your sign-in email and security information are never shown on this profile.</p><p>Password recovery is available if you need to change your password.</p><a class="button button-quiet" href="password-reset.html">Open Password Recovery <span aria-hidden="true">↗</span></a></section>
+        </section>
+        <section id="player-panel-privacy" class="player-profile-panel" role="tabpanel" aria-labelledby="player-tab-privacy" data-player-panel="privacy" hidden>
+          <section class="statistics-section"><div class="statistics-section-heading"><div class="section-kicker">YOUR INFORMATION</div><h3>PRIVACY &amp; SECURITY</h3></div><p>Your email, telephone number, date of birth, home address, account settings and security details remain private.</p><p>Profile visibility controls are not available yet, so this page does not publish your personal information.</p><p><a class="button button-quiet" href="privacy.html#player-profile-privacy">Read the privacy information <span aria-hidden="true">↗</span></a></p></section>
+        </section>
+      </div>
+    </section>
+  </main>
+  <footer class="account-journey-footer"><a href="index.html#home"><img src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="42" height="42"><span>BREAK DISH · HOME OF POOL</span></a><a href="report-problem.html">Report a problem</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></footer>
+</body>
+</html>

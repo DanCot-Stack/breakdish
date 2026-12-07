@@ -1,0 +1,31 @@
+.rules-library-page .feature-hero { margin-bottom: 1.25rem; }
+.rules-library-notice,
+.rules-library-footnote {
+  max-width: 76rem;
+  margin: 0 auto 1.25rem;
+  padding: 1rem 1.2rem;
+  color: var(--text-secondary, #d0d8e4);
+  border: 1px solid rgba(43, 166, 255, .45);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(9, 30, 53, .94), rgba(4, 12, 23, .96));
+}
+.rules-library-notice strong { color: #f0f5fb; }
+.ruleset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  max-width: 76rem;
+  margin: 0 auto;
+}
+.ruleset-card { min-width: 0; }
+.ruleset-card h2 { margin: .2rem 0 .3rem; color: #f2f6fc; }
+.ruleset-version { color: #54c9ff; font-weight: 700; }
+.ruleset-note { color: #d0d8e4; }
+.ruleset-sources { display: flex; flex-wrap: wrap; gap: .65rem 1rem; margin-top: 1rem; }
+.ruleset-sources a { color: #54c9ff; text-underline-offset: .2em; }
+.rules-library-footnote { margin-top: 1.25rem; font-size: .92rem; }
+@media (max-width: 680px) {
+  .ruleset-grid { grid-template-columns: minmax(0, 1fr); }
+  .rules-library-notice, .rules-library-footnote { padding: .9rem; }
+  .ruleset-sources { flex-direction: column; align-items: flex-start; }
+}

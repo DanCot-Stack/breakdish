@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <meta name="description" content="Search and review BREAK DISH pool venue listings.">
+  <title>Venue Finder | BREAK DISH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="competition-tools.css">
+  <script src="script.js" defer></script>
+  <script type="module" src="feature-nav.mjs"></script>
+  <script type="module" src="venue-finder.mjs"></script>
+  <link rel="stylesheet" href="site-theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header legal-header">
+    <a class="brand" href="index.html#home" aria-label="BREAK DISH home"><img class="brand-emblem" src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a>
+    <div class="header-controls"><div class="header-account-actions" role="group" aria-label="Account access"><a class="header-login" href="login.html">Log In</a><a class="header-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav" aria-label="Main navigation"><a href="index.html#home">Home</a><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html" aria-current="page">Venue Finder</a><a href="join-league.html#league-directory">Leagues</a><a href="standings.html">League Tables</a><a href="live-matches.html">Live Matches</a><a href="historic-results.html">Results</a><a href="account.html" data-nav-mobile-account hidden>My Account</a></nav>
+  </header>
+  <main id="main" class="feature-main">
+    <section class="feature-hero">
+      <div><div class="feature-eyebrow">BREAK DISH / FIND A PLACE TO PLAY</div><h1>FIND YOUR<br><em>TABLE.</em></h1><p>Search venue names, towns and postcodes. Public listings must be verified before they can be used for directions or match scheduling.</p></div>
+      <div><span class="status-pill" data-venue-mode-status>Verified venue directory</span><p class="feature-help" data-static-review-only hidden>An updated UK venue workbook has been supplied for private import review. Its candidate rows are not loaded into this page; the listings below remain synthetic examples, not real recommendations.</p></div>
+    </section>
+    <p class="venue-warning" role="note">Please call ahead to confirm the venue is open, still has a pool table and has a table available before travelling.</p>
+    <aside class="local-only-notice" role="note" data-static-review-only hidden><strong>SYNTHETIC DATA — NO REAL VENUES VERIFIED</strong>These example records use no real coordinates or contact information. They are for interface review only and must not be used to plan a journey.</aside>
+
+    <section class="studio-card" aria-labelledby="find-venue-heading">
+      <h2 id="find-venue-heading">SEARCH THE DIRECTORY</h2>
+      <div class="venue-toolbar">
+        <label class="feature-field"><span>Venue, town or postcode</span><input id="venue-search" type="search" autocomplete="off" placeholder="Search synthetic examples"></label>
+        <label class="feature-field"><span>Venue type</span><select id="venue-type"><option value="all">All types</option></select></label>
+        <label class="feature-field"><span>Table type</span><select id="venue-table-type"><option value="all">All table types</option></select></label>
+        <label class="feature-field"><span>Facility</span><select id="venue-facility"><option value="all">All facilities</option></select></label>
+        <div class="view-switch" role="group" aria-label="Venue results view"><button type="button" data-view="list" aria-pressed="true">List</button><button type="button" data-view="map" aria-pressed="false">Map</button></div>
+      </div>
+      <p id="venue-results-status" class="feature-status" role="status" aria-live="polite"></p>
+      <div id="venue-list" class="venue-list"></div>
+      <button id="venue-load-more" class="button button-quiet" type="button" hidden>Load more venues</button>
+      <div id="venue-map" class="venue-map-placeholder" hidden><div><strong>No verified map points are available in this prototype.</strong><p>Synthetic entries have no coordinates. Map markers and navigation will appear only for real listings with verified locations and privacy review.</p></div></div>
+    </section>
+
+    <section class="studio-card" aria-labelledby="suggest-venue-heading">
+      <div class="section-heading"><div><div class="section-kicker">HELP COMPLETE THE DIRECTORY</div><h2 id="suggest-venue-heading">SUGGEST A<br><span>MISSING VENUE.</span></h2></div><p>Suggestions need a private administrator review queue before any listing can be published.</p></div>
+      <p class="feature-help" data-live-submission-help>Sign in to send a venue suggestion for private administrator review. Only the venue details and optional public source notes are submitted; no table availability is assumed.</p>
+      <p class="feature-help" data-static-review-only hidden>This preview validates an example locally and sends nothing. Do not enter personal contact details.</p>
+      <form id="venue-suggestion-form" class="feature-fields" novalidate>
+        <label class="feature-field"><span>Venue name</span><input name="name" maxlength="160" required></label>
+        <label class="feature-field"><span>Town</span><input name="town" maxlength="100" required></label>
+        <label class="feature-field"><span>Address lines <small>one line per row, up to 5</small></span><textarea name="address" rows="3" maxlength="700" required></textarea></label>
+        <label class="feature-field"><span>Postcode</span><input name="postcode" maxlength="12" required autocomplete="postal-code"></label>
+        <label class="feature-field"><span>Public source URL <small>optional</small></span><input name="sourceUrl" type="url" maxlength="500" autocomplete="url"></label>
+        <label class="feature-field feature-full"><span>Source notes <small>optional; do not include personal information</small></span><textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+        <label class="feature-check feature-full"><input name="privacyConfirm" type="checkbox" required><span data-suggestion-confirmation>I understand this suggestion is sent for private administrator review and will not be published automatically.</span></label>
+        <div class="feature-actions feature-full"><button type="submit" class="button button-gold" data-suggestion-submit>Send for review</button><button type="reset" class="button button-quiet">Clear form</button></div>
+      </form>
+      <p id="suggestion-status" class="feature-status" role="status" aria-live="polite"></p>
+      <details class="review-demo" data-static-review-only hidden><summary>Local administrator-review simulation</summary><p>This queue exists only in this page's memory. It has no sign-in, administrator authorization, persistence or public publishing. Reloading clears every item. No information is sent or saved.</p><div id="venue-review-queue" class="venue-review-queue" role="list"></div></details>
+    </section>
+
+    <details class="studio-card" data-live-only hidden>
+      <summary><strong>Venue Library administration</strong> <span class="feature-help">Restricted to authorised platform administrators</span></summary>
+      <p class="feature-help">Administrator actions are checked by the API. Inventory and metadata changes require a reason and are recorded by the server. Optional manufacturer and model fields become available after the inventory schema passes acceptance.</p>
+      <button type="button" class="button button-quiet" data-admin-load-suggestions>Load pending venue suggestions</button>
+      <p class="feature-status" data-admin-status role="status" aria-live="polite"></p>
+      <div class="venue-review-queue" data-admin-suggestions role="list"></div>
+
+      <hr>
+      <h3>Maintain a verified venue’s physical tables</h3>
+      <form class="feature-fields" data-admin-venue-search novalidate>
+        <label class="feature-field"><span>Search verified venues</span><input name="query" type="search" maxlength="120" required></label>
+        <div class="feature-actions"><button class="button button-quiet" type="submit">Find venues</button></div>
+        <label class="feature-field feature-full"><span>Venue</span><select name="venueId" required><option value="">Select a verified venue</option></select></label>
+        <div class="feature-actions feature-full"><button class="button button-quiet" type="button" data-admin-load-tables>Load physical tables</button></div>
+      </form>
+      <div class="venue-list" data-admin-tables></div>
+      <form class="feature-fields" data-admin-add-table novalidate>
+        <label class="feature-field"><span>Physical table number <small>or use the identifier field</small></span><input name="tableNumber" inputmode="numeric" pattern="[0-9]{1,5}"></label>
+        <label class="feature-field"><span>Free-text physical table identifier</span><input name="tableLabel" maxlength="120"></label>
+        <label class="feature-field"><span>Table type <small>optional</small></span><input name="tableType" maxlength="24" placeholder="For example, English pool"></label>
+        <label class="feature-field"><span>Manufacturer <small>optional</small></span><input name="tableManufacturer" maxlength="120" autocomplete="off"></label>
+        <label class="feature-field"><span>Model <small>optional</small></span><input name="tableModel" maxlength="120" autocomplete="off"></label>
+        <label class="feature-field feature-full"><span>Reason for inventory change</span><textarea name="reason" minlength="10" maxlength="1000" required></textarea></label>
+        <div class="feature-actions feature-full"><button class="button button-gold" type="submit">Add physical table</button></div>
+      </form>
+      <form class="feature-fields" data-admin-table-mode novalidate>
+        <label class="feature-field"><span>Venue inventory mode</span><select name="mode"><option value="multi_table">Multiple physical tables</option><option value="single_table">One physical table only</option></select></label>
+        <label class="feature-field"><span>Reason for inventory mode change</span><input name="reason" minlength="10" maxlength="1000" required></label>
+        <div class="feature-actions feature-full"><button class="button button-quiet" type="submit">Save inventory mode</button></div>
+      </form>
+    </details>
+    <section class="review-demo" data-static-review-only hidden><strong>Venue data review:</strong> the supplied workbook contains candidate records from several sources, including user-submitted and conflicting entries. They require duplicate review and manual address/table verification before any listing is published. This page intentionally keeps them out of the public-facing preview. Standard external directions links can be added from verified addresses without buying a map API.</section>
+  </main>
+  <footer class="site-footer"><div class="footer-main"><a class="brand footer-brand" href="index.html#home"><img class="brand-emblem" src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League"><span class="brand-tagline">Home of Pool</span></a><p>One game. A thousand stories.<br>Welcome to Break Dish.</p><div class="footer-links"><a href="events.html">Flyers &amp; Tournaments</a><a href="venue-finder.html">Venue Finder</a><a href="standings.html">League Tables</a><a href="historic-results.html">Results</a><a href="index.html#contact">Contact Us</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div></div></footer>
+</body>
+</html>

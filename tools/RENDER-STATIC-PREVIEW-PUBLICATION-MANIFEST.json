@@ -1,0 +1,332 @@
+{
+  "purpose": "Local owner-review manifest for the isolated BREAK DISH static preview; not publication authorization.",
+  "repository": "DanCot-Stack/breakdish",
+  "targetBranch": "website-preview",
+  "rootDirectory": ".",
+  "buildCommand": "node tools/prepare-render-preview.mjs && node tools/verify-render-preview.mjs",
+  "publishDirectory": "preview-dist",
+  "automaticDeploy": false,
+  "runtime": {
+    "node": "24.22.1",
+    "environmentVariables": []
+  },
+  "previewPages": [
+    "account-activation.html",
+    "account.html",
+    "competition.html",
+    "contact.html",
+    "create-league.html",
+    "events.html",
+    "historic-results.html",
+    "index.html",
+    "live-matches.html",
+    "login.html",
+    "match.html",
+    "my-leagues.html",
+    "password-reset.html",
+    "player-pro-membership.html",
+    "player-pro.html",
+    "player-statistics.html",
+    "practice.html",
+    "privacy.html",
+    "rules-library.html",
+    "signup.html",
+    "standings.html",
+    "terms.html",
+    "venue-finder.html"
+  ],
+  "sourceFiles": [
+    {
+      "path": "account-activation.html",
+      "sha256": "65b53b289bed57df043217d36357ba9ffc98b109ab04d7508a35f6bf003b1ab7"
+    },
+    {
+      "path": "account-journey.css",
+      "sha256": "613841853d5041bdcb5a55442174497828bff431d7e8fca64a9beaef405da1d7"
+    },
+    {
+      "path": "account.html",
+      "sha256": "ec1bb9e0aa269154fac13fac4ea07fbfb48eb0dee1086a35d8ecb9cb02863332"
+    },
+    {
+      "path": "assets/break-dish-logo-official.png",
+      "sha256": "4320ba4edc7e3fe8c191e3dcd46934527395841e58d1697640ed8572766aced0"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_Card_ActiveLeagues.png",
+      "sha256": "481f6016ec60f6bb7c17f2708bf689fbb5d592db98529a39e6db321e1f05f272"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_Card_MyLeagues.png",
+      "sha256": "20c5456dfe32351ac1abb7c2a51c896fe37960a5a51ff9f12354508a148516f5"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_Card_MyResults.png",
+      "sha256": "f2a165dbdd8beddfa24c8a09e39e600d2f724d9294264ba91e8c857f4b1892cb"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_Card_Tournaments.png",
+      "sha256": "8925dc851de26d63f7997bc866aa3e372b453eb43f1b174e016288c2691bae63"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_FourCard_BuildLeague.png",
+      "sha256": "3b8e8fd21f9b2b2f083b245ae48c1626bb65d9b6a5343bb3ec2b21567ca95a2e"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_FourCard_EnterEvent.png",
+      "sha256": "63e5460b32e3550fdbe24c410e6f82a68f0e1fa6823cb314b2720e9c334bbb16"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_FourCard_FindLeague.png",
+      "sha256": "20d70903499acd55014cad801c705c4bbcd0027517a68bea8571e34cefd66aa3"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_FourCard_PlayerStatistics.png",
+      "sha256": "9b731657a7c70f0185d6b4b2440fdd18f81f99da6b2e19f503344ee95875d323"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_Hero_8Ball.png",
+      "sha256": "3afc94c9188450b28463d2af1046be23ee7b149e4dc3ab257e5a589add050954"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_News_Fixtures.png",
+      "sha256": "c81067b75769c30d951c06a527a1de95c3d61288ec7d172042fdd303d098acb2"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_News_PlayerCue.png",
+      "sha256": "c6225bc8a2e7fae5761eac222060e9ade592944bf1852454fedf988fcc0e8ea2"
+    },
+    {
+      "path": "assets/homepage/BREAK_DISH_News_Venue.png",
+      "sha256": "58484af22bb4551ab9c57599af787f55d62d1411800cfadc8e3e07189e00334b"
+    },
+    {
+      "path": "assets/scoreboard/achievements/02_Dish_Full_Card.png",
+      "sha256": "2a41167f4bf1b0512e0933ca02aebc6527ede3f0219bcc740004324c485b7807"
+    },
+    {
+      "path": "assets/scoreboard/achievements/03_Counter_Dish_Full_Card.png",
+      "sha256": "ecb85dabc4aebd44ed8103c989465db5bc871a18b9705b5d059dfef17337e39d"
+    },
+    {
+      "path": "assets/scoreboard/achievements/04_One_Visit_Clearance_Full_Card.png",
+      "sha256": "22ce02130d94481b42ab437f2119584ff1bac45eb93ae5a0c5c9fd678fa1221a"
+    },
+    {
+      "path": "competition-tools.css",
+      "sha256": "a46b6113e751fbc7b72c9e088ed014206a8653d45b6f170fed577584798eb8ff"
+    },
+    {
+      "path": "competition.html",
+      "sha256": "28aae045498102a3fe4fd085204dfc84a1519083c7c3a0a70c242d4f59c2705e"
+    },
+    {
+      "path": "contact.html",
+      "sha256": "07e7882759902167810b6dbc45c4fca5d9a03668de868bf2a0d2ccdd3195ec71"
+    },
+    {
+      "path": "create-league.html",
+      "sha256": "fade7171e0def1f71beffce07957ad848a21dfcc229ed73b38b33d6d4deb3b40"
+    },
+    {
+      "path": "event-public-draws.mjs",
+      "sha256": "5dc8da9b00f1572a21524168b8a2b928495cfadd8dd8b0ad5352fba3b3931e37"
+    },
+    {
+      "path": "events.html",
+      "sha256": "e587631a0560c02cd6e1e27b3175a2e61d2fbc8bc4302c6bddacdd39f191c802"
+    },
+    {
+      "path": "feature-nav.mjs",
+      "sha256": "3303be0111686e5dec8b41b10d5b1a554cdf1a36d4b7854933e1c1afcbe6a42e"
+    },
+    {
+      "path": "historic-results.html",
+      "sha256": "d23eacd86dae0329e902fd757b6ad84d103dc378b5771a3303d901e51b0823c0"
+    },
+    {
+      "path": "historic-results.js",
+      "sha256": "e014ed86e8542cde6b13428d7cc7a9b17eb3e523dda62c4d5caba6ceb2cb5bbe"
+    },
+    {
+      "path": "homepage.css",
+      "sha256": "9d323d88f405527a628c3b1d82e7fda5103c1733a0625488c75c60208eaf8052"
+    },
+    {
+      "path": "homepage.mjs",
+      "sha256": "bd59277b3357f4fb5ff2a7b593c8b6c694dc2b6079eab3bff0060e67f1ef02ba"
+    },
+    {
+      "path": "index.html",
+      "sha256": "abc0aa6d354ce85a9a20d3a510f39c995365f474d4a54c9308ee399d419854c5"
+    },
+    {
+      "path": "join-league.html",
+      "sha256": "50755d935c2fd95d9f7503c35219b13215d1e860497b2743e52c40407870b1d0"
+    },
+    {
+      "path": "live-matches.html",
+      "sha256": "ed69c4c89d9901335b0d635e933be3e883d30642bb87de8c17d81bce1809ca20"
+    },
+    {
+      "path": "live-matches.js",
+      "sha256": "2b44627abe9a5e459448f0a00a4f2b5fa531bf216aa84763658e5eff068d96b4"
+    },
+    {
+      "path": "login.html",
+      "sha256": "195275adfed50f4993cbaf55a5c4cb9b007bbd53027708606e3b8f960f6b88df"
+    },
+    {
+      "path": "match-result-notifications.mjs",
+      "sha256": "17e3b652917f6004298a517504b1718a6ff2b0a3d0b0319bf4e69201cf0fca23"
+    },
+    {
+      "path": "match-scoreboard-core.mjs",
+      "sha256": "f75b19f1c14333e96605005c0060abc47ff6994cfa688152a2dfc5e39bff4b4a"
+    },
+    {
+      "path": "match.html",
+      "sha256": "7c6510f4f31b09d2d5737b7cddc9c9e417190e4697e3de6a9500239fb2774ad2"
+    },
+    {
+      "path": "match.js",
+      "sha256": "3554d198f2e52ec1c0e399dd936179ad067ef47db07c6dfc282fccad76f0ce39"
+    },
+    {
+      "path": "my-leagues.html",
+      "sha256": "1bb4cb47eaf9a259cdca635a543e9b00e63c96c8788c613becfbe5086180cb73"
+    },
+    {
+      "path": "password-recovery.mjs",
+      "sha256": "b3108bb21cc578e3acd44d4bc5809d8ee8951221067493e50f14b9381943b1b5"
+    },
+    {
+      "path": "password-reset.html",
+      "sha256": "9be8d68859f40a2a5c5ae3f9776a763142842d7a4f8c6d58cf9133829c4132ed"
+    },
+    {
+      "path": "player-pro-membership.html",
+      "sha256": "105f411bbfa68c90078decf3e884664bd5f92fdb82c29a2efb7a388241bbc233"
+    },
+    {
+      "path": "player-pro.html",
+      "sha256": "62001d75139a905044eb1833580b3f648a4075936b388ab3b72b1b60e5fab5e3"
+    },
+    {
+      "path": "player-statistics-page.mjs",
+      "sha256": "8fb584ddd45d7bdda96612f8759577ed7f4ed9fd57460e36828f362c641d2c76"
+    },
+    {
+      "path": "player-statistics.html",
+      "sha256": "6d7dfa5d78a3ced98b799f223a538b4a7542fefc19e78ffe3115144595ac0904"
+    },
+    {
+      "path": "practice-invitations.mjs",
+      "sha256": "1ebf9e129f3b2cf886dcb412192b094a7c208141ccdefd72a8589b1c0d19507a"
+    },
+    {
+      "path": "practice-match-journey.mjs",
+      "sha256": "250b371011ac87eb6b1eb35a2b2547171495e94b376339694926bb0ab9730f48"
+    },
+    {
+      "path": "practice.html",
+      "sha256": "a6add69d04639e782603face38a6c0bf199ac689aeb426836df9dbd097a1ab60"
+    },
+    {
+      "path": "privacy.html",
+      "sha256": "7963301ade54a6aad756f84ec9e1b4fa0f45056576b5d642fbe6495eba351d73"
+    },
+    {
+      "path": "problem-report-submission.mjs",
+      "sha256": "d332352c78a68a2988b0f9b4f3a189c5c1d5ae8331ff6264c30a47568b0ad5ed"
+    },
+    {
+      "path": "problem-report.css",
+      "sha256": "5c8bdb0c568f0d654b6dc6bbaa969e15aa71d5edd0df3344cb1617ffee83083a"
+    },
+    {
+      "path": "public-data-views.mjs",
+      "sha256": "98de883a80a546e292e603b9bd1ab42c23fed4b59eaf79b350acf62a5e492cc2"
+    },
+    {
+      "path": "registration-success.html",
+      "sha256": "bf06c0d768e8e6d6d75637414ad464ee84f6c6fcc0ed28a5ab719c00000601b2"
+    },
+    {
+      "path": "report-problem.html",
+      "sha256": "557f69695b20b488e5a5538020fceeb1e5ce4c8552a69f49f695a0c2f2642eb0"
+    },
+    {
+      "path": "report-problem.js",
+      "sha256": "4eb0012a99f9bcf7108627c00186e1e552f6b4788a8b1093c3afb3c7a187e01f"
+    },
+    {
+      "path": "responsive-navigation.mjs",
+      "sha256": "e7eea7c0c175a406a0283fd02c948b5073591f3c867ed1947b082a6bea6d20aa"
+    },
+    {
+      "path": "rules-library-catalog.mjs",
+      "sha256": "76daee6c3eb241c99763053786951f8f8010054e91169d099a82c96a8c65d01e"
+    },
+    {
+      "path": "rules-library.css",
+      "sha256": "2379caad230e0f214a5de8bc9be0b3e0d42dce5b8edc60a8c3a9a4edd4e8578e"
+    },
+    {
+      "path": "rules-library.html",
+      "sha256": "ed357ce903b9da194f8d0538047c31d2ed4c821ed0b9a2f394df8900c43b3f96"
+    },
+    {
+      "path": "rules-library.mjs",
+      "sha256": "b6f48db51f5ebc9c761bda896e6c3402500a5dc480048c2199a0ee5a4330f5f3"
+    },
+    {
+      "path": "script.js",
+      "sha256": "8360ed85c8e6e85eb68fada024fd07803a2df154abccfbdbac61852afb6796ab"
+    },
+    {
+      "path": "signup.html",
+      "sha256": "6ef754309e42bddfcb7454b3a7b4f911961bdb94aa3f1d38dc092cdfbf105b42"
+    },
+    {
+      "path": "singles-match-journey.mjs",
+      "sha256": "10a002b53b673a9b3fa260c185f0b8eff8e77805f386a248926fd276a471dfaa"
+    },
+    {
+      "path": "site-theme.css",
+      "sha256": "92adce1729a76e88293298683b0aa1245b9145ccac495bb311e9c4e08be5d016"
+    },
+    {
+      "path": "standings-page.mjs",
+      "sha256": "499de9871679b4a6f16fe60d56613195969dcabd7e275da5bbb66e707f2d7107"
+    },
+    {
+      "path": "standings.html",
+      "sha256": "38a0d7c972d628b613ef36e1ae9b908b3b9f7fac2f93a462608648e2d1c96523"
+    },
+    {
+      "path": "styles.css",
+      "sha256": "bb97f1eedad6f8d810d7ad426f492f14a36a45694f1f630cfe943a72f5015deb"
+    },
+    {
+      "path": "terms.html",
+      "sha256": "182604295d11fa81f478badb83914aafb1cc042a2394190bf2eb3f2e9b86710d"
+    },
+    {
+      "path": "tools/prepare-render-preview.mjs",
+      "sha256": "94a76b6940b0ba7e0655cfafccce12784300be8216574290aa547d047d00490d"
+    },
+    {
+      "path": "tools/verify-render-preview.mjs",
+      "sha256": "e45764e70d0018fb3d5526750dfd5f67dfdc95ec9864817d17f97ea4e2e3d2c9"
+    },
+    {
+      "path": "venue-finder.html",
+      "sha256": "6442dcc7a187844cc5716b5d3ddc5bef5fd3f015d3e0b0e3d1c9fac218186352"
+    },
+    {
+      "path": "venue-finder.mjs",
+      "sha256": "fe450d6898a815c570e1ef5aa0ff8133684d07a91a82da856da36ebd42617180"
+    }
+  ]
+}

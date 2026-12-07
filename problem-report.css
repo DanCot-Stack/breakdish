@@ -1,0 +1,20 @@
+.problem-report-main { display: grid; place-items: start center; padding-top: clamp(28px, 6vw, 72px); }
+.problem-report-panel { width: min(100%, 760px); padding: clamp(22px, 5vw, 42px); }
+.problem-report-panel h1 { margin: 0 0 12px; color: #f1f7ff; font-size: clamp(28px, 5vw, 42px); }
+.problem-report-panel > p { line-height: 1.6; }
+.problem-report-privacy { padding: 12px 14px; border-left: 3px solid #31bdff; background: rgba(27, 112, 170, .12); color: #d7e7f6; }
+.problem-report-panel form fieldset { display: grid; gap: 10px; margin: 22px 0; padding: 0; border: 0; }
+.problem-report-panel label { color: #d8e7f5; font-weight: 700; }
+.problem-report-panel select, .problem-report-panel textarea { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid rgba(90, 182, 242, .65); border-radius: 8px; color: #f4f8ff; background: #071424; font: inherit; }
+.problem-report-panel textarea { min-height: 144px; resize: vertical; line-height: 1.5; }
+.problem-report-panel small { color: #c7d9ea; line-height: 1.4; }
+.problem-report-panel fieldset:disabled { opacity: .7; }
+.problem-report-panel button:disabled { cursor: not-allowed; opacity: .55; }
+.problem-report-panel [data-problem-report-status][data-state="error"] { color: #ffd8dc; }
+.problem-report-panel [data-problem-report-status][data-state="success"] { color: #cbf4d5; }
+.problem-report-history { margin-top: 30px; padding-top: 22px; border-top: 1px solid rgba(126, 186, 225, .3); }
+.problem-report-history h2 { margin: 0 0 10px; color: #f1f7ff; font-size: 1.25rem; }
+.problem-report-history ol { display: grid; gap: 12px; padding-left: 22px; }
+.problem-report-history li { padding: 12px 14px; border: 1px solid rgba(90, 182, 242, .4); border-radius: 8px; background: rgba(7, 20, 36, .7); overflow-wrap: anywhere; }
+.problem-report-history h3 { margin: 0 0 8px; color: #eaf6ff; font-size: 1rem; text-transform: capitalize; }
+.problem-report-history li p { margin: 6px 0; color: #d1dfed; line-height: 1.5; }

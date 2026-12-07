@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Send a private, categorised problem report to BREAK DISH.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <meta name="breakdish-problem-reporting-enabled" content="false">
+  <title>Report a Problem | BREAK DISH</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="homepage.css">
+  <link rel="stylesheet" href="account-journey.css">
+  <link rel="stylesheet" href="problem-report.css">
+  <script src="script.js" defer></script>
+  <script type="module" src="report-problem.js"></script>
+</head>
+<body class="public-home-body account-journey-page problem-report-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header public-home-header">
+    <a class="brand public-home-brand" href="index.html#home" aria-label="BREAK DISH, Home of Pool">
+      <img class="brand-emblem" src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="116" height="116">
+      <span class="brand-wordmark"><strong>BREAK DISH</strong><small>HOME OF POOL</small></span>
+    </a>
+    <div class="header-controls"><div class="header-account-actions public-home-actions" role="group" aria-label="Account access"><a class="header-login home-login" href="login.html">Log In</a><a class="header-signup home-signup" href="signup.html">Sign Up</a></div><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button></div>
+    <nav id="primary-nav" class="primary-nav public-home-nav" aria-label="Main navigation">
+      <a href="index.html#home">Home</a><a href="join-league.html#league-directory">Leagues</a><a href="events.html">Flyers</a><a href="events.html">Tournaments</a><a href="live-matches.html">Match Centre</a><a href="player-statistics.html">Player Stats</a><a href="player-pro.html">Player Pro</a><a href="terms.html">Rules</a><div class="nav-account-section" data-nav-account-section hidden><a href="player-statistics.html?tab=info" data-nav-mobile-account>My Account</a></div>
+    </nav>
+  </header>
+  <main id="main" class="account-journey-main problem-report-main" aria-labelledby="problem-report-title">
+    <section class="journey-panel problem-report-panel">
+      <p class="journey-kicker">BREAK DISH / PLAYER SUPPORT</p>
+      <h1 id="problem-report-title">Report a problem</h1>
+      <p>Choose a category and describe what happened. Your signed-in account and any validated event or match context are attached automatically.</p>
+      <p class="problem-report-privacy">Reports are private and visible only to you and authorised administrators. Do not include passwords, payment details, security codes or private contact information.</p>
+      <p class="journey-status" data-problem-report-status role="status" aria-live="polite" aria-atomic="true">Checking report availability…</p>
+      <form data-problem-report-form>
+        <fieldset data-problem-report-fields disabled>
+          <label for="problem-summary-code">What happened?</label>
+          <select id="problem-summary-code" name="summaryCode" required>
+            <option value="" selected disabled>Choose a category</option>
+            <option value="scoring-dispute">Scoring dispute</option>
+            <option value="incorrect-result">Incorrect result</option>
+            <option value="fixture-problem">Fixture problem</option>
+            <option value="player-eligibility">Player eligibility</option>
+            <option value="event-administration">Event administration</option>
+            <option value="authentication-failure">Sign-in or verification</option>
+            <option value="database-failure">Data did not load or save</option>
+            <option value="match-save-failure">Match save problem</option>
+            <option value="platform-outage">Website unavailable</option>
+            <option value="security-incident">Security concern</option>
+            <option value="cross-event-impact">Issue affects more than one event</option>
+            <option value="api-server-error">Page action failed</option>
+            <option value="api-network-error">Connection problem</option>
+            <option value="match-save-conflict">Match changed on another device</option>
+            <option value="frontend-runtime-error">Page display problem</option>
+            <option value="other">Other</option>
+          </select>
+          <label for="problem-attempted">What were you trying to do?</label>
+          <textarea id="problem-attempted" name="attempted" rows="3" minlength="3" maxlength="550" required aria-describedby="problem-description-help"></textarea>
+          <label for="problem-happened">What happened?</label>
+          <textarea id="problem-happened" name="happened" rows="4" minlength="3" maxlength="700" required aria-describedby="problem-description-help"></textarea>
+          <label for="problem-expected">What did you expect to happen?</label>
+          <textarea id="problem-expected" name="expected" rows="3" minlength="3" maxlength="550" required aria-describedby="problem-description-help"></textarea>
+          <label for="problem-could-continue">Could you continue?</label>
+          <select id="problem-could-continue" name="couldContinue" required aria-describedby="problem-description-help">
+            <option value="" selected disabled>Choose an answer</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+          <small id="problem-description-help">Describe only what is needed to explain the issue. Do not include passwords, payment details or private contact information. The report is kept private.</small>
+          <label for="problem-severity">Impact</label>
+          <select id="problem-severity" name="severity" required>
+            <option value="warning" selected>Needs attention</option>
+            <option value="info">Information</option>
+          </select>
+          <button class="journey-button journey-button-primary" type="submit" data-problem-report-submit disabled>Send report <span aria-hidden="true">→</span></button>
+        </fieldset>
+      </form>
+      <section class="problem-report-history" data-problem-report-history aria-labelledby="problem-report-history-title">
+        <h2 id="problem-report-history-title">Saved reports</h2>
+        <p data-problem-report-history-status role="status" aria-live="polite">Sign in to view your saved reports.</p>
+        <ol data-problem-report-history-list></ol>
+      </section>
+      <p><a class="journey-text-link" href="contact.html">Contact support <span aria-hidden="true">↗</span></a></p>
+    </section>
+  </main>
+  <footer class="account-journey-footer"><a href="index.html#home"><img src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="42" height="42"><span>BREAK DISH · HOME OF POOL</span></a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></footer>
+</body>
+</html>

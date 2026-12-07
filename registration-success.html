@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07101d">
+  <meta name="description" content="Next steps for your BREAK DISH registration and email verification.">
+  <meta name="breakdish-api-url" content="https://api.break-dish.com">
+  <title>Registration Received | BREAK DISH</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="homepage.css">
+  <link rel="stylesheet" href="account-journey.css">
+  <script src="script.js" defer></script>
+</head>
+<body class="public-home-body account-journey-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header public-home-header">
+    <a class="brand public-home-brand" href="index.html#home" aria-label="BREAK DISH, Home of Pool">
+      <img class="brand-emblem" src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="116" height="116">
+      <span class="brand-wordmark"><strong>BREAK DISH</strong><small>HOME OF POOL</small></span>
+    </a>
+    <div class="header-controls"><div class="header-account-actions public-home-actions" role="group" aria-label="Account access"><a class="header-login home-login" href="login.html">Log In</a><a class="header-signup home-signup" href="signup.html">Sign Up</a></div>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation"><span></span><span></span><span></span></button>
+    </div>
+    <nav id="primary-nav" class="primary-nav public-home-nav" aria-label="Main navigation">
+      <a href="index.html#home">Home</a><a href="join-league.html#league-directory">Leagues</a><a href="events.html">Flyers</a><a href="events.html">Tournaments</a><a href="live-matches.html">Match Centre</a><a href="player-statistics.html">Player Stats</a><a href="player-pro.html">Player Pro</a><a href="terms.html">Rules</a>
+      <div class="nav-account-section" data-nav-account-section hidden><a href="player-statistics.html?tab=info" data-nav-mobile-account>My Account</a></div>
+    </nav>
+  </header>
+  <main id="main" class="account-journey-main registration-success-layout" aria-labelledby="registration-success-title">
+    <section class="journey-success-copy">
+      <p class="journey-kicker">PLAYER ACCOUNT / NEXT STEPS</p>
+      <div class="journey-success-heading"><span class="journey-check" aria-hidden="true">✓</span><div><h1 id="registration-success-title" data-registration-heading><span data-registration-heading-lead>Registration</span> <em data-registration-heading-accent>received.</em></h1><p>Your BREAK DISH registration request was accepted. Email verification is needed before sign-in.</p></div></div>
+      <p class="journey-status" data-verification-recovery-notice role="status" aria-live="polite" aria-atomic="true" hidden></p>
+      <section class="journey-panel journey-verification-panel" aria-labelledby="verify-email-title">
+        <span class="journey-panel-icon" aria-hidden="true">✉</span>
+        <div><p class="journey-kicker">NEXT STEP</p><h2 id="verify-email-title">Verify your email address</h2>
+          <p>Check the inbox for the address you used. Open the BREAK DISH email to continue.</p>
+          <p class="journey-note">No email, or link expired? Enter the address below to request another. If the address is wrong, contact support.</p>
+        </div>
+      </section>
+      <section class="journey-panel journey-resend-panel" aria-labelledby="resend-title">
+        <div class="journey-panel-heading"><span class="journey-panel-icon" aria-hidden="true">↻</span><div><p class="journey-kicker">NEED ANOTHER EMAIL?</p><h2 id="resend-title">Request another verification email</h2></div></div>
+        <form class="journey-resend-form" data-verification-resend-form>
+          <label for="verification-resend-email">Email address used for registration</label>
+          <input id="verification-resend-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+          <p class="journey-note">Enter the email you used to register. If it was incorrect, contact support.</p>
+          <button class="journey-button journey-button-primary" type="submit">Request verification email <span aria-hidden="true">→</span></button>
+          <p class="journey-status" data-verification-resend-status role="status" aria-live="polite" aria-atomic="true">Enter your registration email to request another verification message.</p>
+        </form>
+      </section>
+      <div class="journey-action-row"><a class="journey-button journey-button-secondary" href="login.html">Go to Log In <span aria-hidden="true">→</span></a><a class="journey-text-link" href="contact.html">Need help? Contact support <span aria-hidden="true">↗</span></a></div>
+    </section>
+    <aside class="journey-next-panel" aria-labelledby="next-steps-title">
+      <p class="journey-kicker">YOUR ACCOUNT JOURNEY</p><h2 id="next-steps-title">What happens next?</h2>
+      <ol class="journey-step-list">
+        <li><span aria-hidden="true">01</span><div><h3>Verify your email</h3><p>Open the link in the message. It expires after one hour.</p></div></li>
+        <li><span aria-hidden="true">02</span><div><h3>Sign in securely</h3><p>The verification link returns you to the BREAK DISH Log In page.</p></div></li>
+        <li><span aria-hidden="true">03</span><div><h3>Complete your profile</h3><p>Add supported player details from My Account.</p></div></li>
+        <li><span aria-hidden="true">04</span><div><h3>Explore BREAK DISH</h3><p>Browse current competitions and available match features.</p></div></li>
+      </ol>
+      <p class="journey-availability-note">Account verification does not activate Player Pro or a paid membership. Billing is not active.</p>
+    </aside>
+  </main>
+  <footer class="account-journey-footer"><a href="index.html#home"><img src="assets/break-dish-logo-official.png" alt="BREAK DISH Pool League" width="42" height="42"><span>BREAK DISH · HOME OF POOL</span></a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></footer>
+</body>
+</html>

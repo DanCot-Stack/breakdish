@@ -1,0 +1,277 @@
+.account-journey-page {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 78% 0%, rgba(21, 153, 255, .19), transparent 38rem),
+    radial-gradient(ellipse at 12% 55%, rgba(16, 83, 147, .14), transparent 34rem),
+    #050d18;
+  color: #eef4fc;
+}
+
+.account-journey-page .public-home-header { padding: 12px clamp(18px, 4vw, 64px); }
+/* Inherit the approved shared header logo scale (116px desktop; responsive site breakpoints). */
+.account-journey-page .public-home-header .brand-emblem { object-fit: contain; }
+.account-journey-page .brand-wordmark { display: grid; line-height: 1.05; }
+.account-journey-page .brand-wordmark strong { color: #f4f7fb; font: italic 800 clamp(18px, 2vw, 26px)/1 "Barlow Condensed", Arial, sans-serif; letter-spacing: .05em; }
+.account-journey-page .brand-wordmark small { color: #70c5ff; font: 700 9px/1.4 "DM Sans", Arial, sans-serif; letter-spacing: .2em; }
+.account-journey-page .public-home-nav { align-items: center; }
+
+.account-journey-main {
+  width: min(1440px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: clamp(34px, 5vw, 70px) 0 54px;
+}
+
+.registration-success-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(275px, .8fr);
+  align-items: start;
+  gap: clamp(22px, 3vw, 46px);
+}
+
+.journey-kicker {
+  margin: 0 0 9px;
+  color: #68c5ff;
+  font-size: .75rem;
+  font-weight: 800;
+  letter-spacing: .17em;
+  text-transform: uppercase;
+}
+
+.journey-success-heading,
+.activation-heading {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 2vw, 28px);
+  margin-bottom: 28px;
+}
+
+.journey-check {
+  display: grid;
+  width: clamp(58px, 7vw, 88px);
+  height: clamp(58px, 7vw, 88px);
+  flex: 0 0 auto;
+  place-items: center;
+  border: 3px solid #49e99c;
+  border-radius: 50%;
+  color: #5affab;
+  font-size: clamp(36px, 5vw, 58px);
+  line-height: 1;
+  text-shadow: 0 0 18px rgba(39, 255, 153, .55);
+  box-shadow: 0 0 26px rgba(37, 255, 144, .18), inset 0 0 20px rgba(37, 255, 144, .08);
+}
+
+.journey-success-heading h1,
+.activation-heading h1,
+.membership-page-heading h1 {
+  margin: 0;
+  color: #f3f7fc;
+  font: 800 clamp(2.3rem, 5vw, 4.3rem)/1.02 "Barlow Condensed", Arial, sans-serif;
+  letter-spacing: -.02em;
+}
+
+.journey-success-heading h1 em,
+.activation-heading h1 em,
+.membership-page-heading h1 em { color: #68c5ff; font-style: normal; }
+.journey-success-heading > div > p:last-child { margin: 10px 0 0; color: #d6e2ef; font-size: clamp(1rem, 1.5vw, 1.25rem); }
+
+.journey-panel,
+.journey-next-panel,
+.activation-step,
+.membership-card {
+  border: 1px solid rgba(53, 174, 255, .56);
+  border-radius: 15px;
+  background: linear-gradient(148deg, rgba(10, 42, 71, .95), rgba(4, 16, 29, .97));
+  box-shadow: inset 0 1px 0 rgba(220, 242, 255, .08), 0 14px 38px rgba(0, 0, 0, .24);
+}
+
+.journey-verification-panel {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  align-items: center;
+  gap: 22px;
+  padding: clamp(22px, 3vw, 38px);
+  border-color: rgba(221, 187, 90, .8);
+}
+
+.journey-panel-icon {
+  display: grid;
+  width: 74px;
+  height: 74px;
+  place-items: center;
+  border: 1px solid rgba(83, 188, 255, .7);
+  border-radius: 18px;
+  color: #82d2ff;
+  font-size: 2.6rem;
+  text-shadow: 0 0 14px rgba(39, 175, 255, .55);
+}
+
+.journey-panel h2,
+.journey-next-panel h2,
+.membership-card h2 { margin: 0; font: 700 clamp(1.35rem, 2vw, 1.8rem)/1.2 "Barlow Condensed", Arial, sans-serif; }
+.journey-panel p:not(.journey-kicker),
+.journey-next-panel p:not(.journey-kicker),
+.membership-card p { color: #cedbea; }
+.journey-panel p { margin: 10px 0 0; }
+.journey-note { color: #9fb3c7 !important; font-size: .9rem; }
+.journey-resend-panel { margin-top: 20px; padding: clamp(22px, 3vw, 34px); }
+.journey-panel-heading { display: flex; align-items: center; gap: 16px; }
+.journey-resend-form { display: grid; gap: 11px; margin-top: 22px; }
+.journey-resend-form label { font-weight: 700; }
+.journey-resend-form input { min-height: 50px; padding: 11px 14px; border: 1px solid rgba(104, 197, 255, .65); border-radius: 10px; background: rgba(2, 12, 23, .78); color: #f3f7fc; }
+.journey-resend-form input:focus-visible { outline: 2px solid #83d2ff; outline-offset: 2px; }
+.journey-status { padding: 12px 15px; border-left: 3px solid #45baff; background: rgba(14, 47, 76, .76); color: #e0efff; }
+.journey-status[data-state="success"] { border-color: #3ee49a; }
+.journey-status[data-state="error"] { border-color: #ff727c; }
+.journey-status[data-state="pending"] { border-color: #45baff; }
+.journey-status:empty { display: none; }
+
+.journey-button {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 17px;
+  border: 1px solid #5dc6ff;
+  border-radius: 9px;
+  color: #f5faff;
+  font-weight: 800;
+  text-align: center;
+  text-decoration: none;
+  transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.journey-button:hover { transform: translateY(-1px); box-shadow: 0 0 17px rgba(45, 156, 255, .32); }
+.journey-button-primary { border-color: #66caff; background: linear-gradient(180deg, #137dc0, #07528c); }
+.journey-button-secondary { background: rgba(3, 17, 31, .52); }
+.journey-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 22px; }
+.journey-text-link,
+.membership-card a:not(.journey-button),
+.activation-quick-links a { color: #67d7ff; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+
+.journey-next-panel { padding: clamp(22px, 3vw, 34px); }
+.journey-next-panel h2 { margin-bottom: 13px; font-size: 1.8rem; }
+.journey-step-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.journey-step-list li { display: grid; grid-template-columns: 43px 1fr; gap: 14px; padding: 18px 0; border-top: 1px solid rgba(102, 180, 231, .2); }
+.journey-step-list li > span { color: #76d0ff; font: 800 1.2rem/1.3 "Barlow Condensed", Arial, sans-serif; }
+.journey-step-list h3 { margin: 0; font-size: 1rem; }
+.journey-step-list p { margin: 4px 0 0; font-size: .91rem; }
+.journey-availability-note { margin: 18px 0 0; padding: 13px; border-radius: 8px; background: rgba(2, 10, 20, .65); color: #adc0d2; font-size: .86rem; }
+
+.activation-layout { max-width: 1340px; }
+.activation-hero { position: relative; padding-bottom: 28px; border-bottom: 1px solid rgba(85, 183, 245, .42); }
+.activation-heading { margin: 0; }
+.activation-heading > div { min-width: 0; }
+.activation-heading > div > p { margin: 10px 0 0; font-size: 1.25rem; }
+.activation-heading strong { color: #78cbff; }
+.activation-intro { max-width: 760px; margin: 20px 0; color: #c8d8e8; }
+.activation-status { max-width: 800px; }
+.activation-hero > .journey-button { margin: 8px 10px 0 0; }
+.activation-content { padding-top: 22px; }
+.activation-verified-banner { display: flex; align-items: center; gap: 15px; padding: 17px 20px; border: 1px solid rgba(45, 224, 144, .6); border-radius: 12px; background: rgba(9, 64, 48, .42); }
+.activation-verified-banner > span { color: #5dffae; font-size: 1.8rem; }
+.activation-verified-banner strong, .activation-verified-banner small { display: block; }
+.activation-verified-banner small { margin-top: 3px; color: #b5d8c8; }
+.activation-verified-banner.is-preview { border-color: rgba(80, 186, 255, .58); background: rgba(7, 43, 74, .4); }
+.activation-verified-banner.is-preview > span { color: #7bcfff; }
+.activation-setup-panel { margin-top: 22px; padding: clamp(20px, 3vw, 32px); }
+.activation-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 22px; }
+.activation-step { display: flex; flex-direction: column; align-items: flex-start; padding: 18px; }
+.activation-step-number { color: #70ccff; font: 800 1.1rem/1 "Barlow Condensed", Arial, sans-serif; }
+.activation-step h3 { margin: 11px 0 0; font: 700 1.18rem/1.15 "Barlow Condensed", Arial, sans-serif; }
+.activation-step p { flex: 1; margin: 9px 0 17px; color: #c3d4e5; font-size: .93rem; }
+.activation-step .journey-button { width: 100%; }
+.activation-quick-links { display: flex; flex-wrap: wrap; gap: 22px; padding: 20px 4px; }
+
+.membership-main { display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 680px; }
+.membership-sidebar { display: flex; flex-direction: column; border-right: 1px solid rgba(88, 181, 255, .35); background: rgba(2, 11, 20, .58); }
+.membership-sidebar-player { display: flex; align-items: center; gap: 13px; min-height: 98px; padding: 20px; border-bottom: 1px solid rgba(88, 181, 255, .2); }
+.membership-avatar { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border: 1px solid #55bdff; border-radius: 50%; color: #82d5ff; font-size: 1.4rem; }
+.membership-sidebar-player strong, .membership-sidebar-player span:not(.membership-avatar) { display: block; }
+.membership-sidebar-player span:not(.membership-avatar) { color: #98adc3; font-size: .88rem; }
+.membership-side-nav { display: grid; padding: 12px; }
+.membership-side-nav a { padding: 12px 14px; border-bottom: 1px solid rgba(103, 153, 191, .13); border-radius: 7px; color: #e1eaf4; text-decoration: none; }
+.membership-side-nav a:hover, .membership-side-nav a[aria-current="page"] { background: linear-gradient(100deg, #0576ba, #064d87); box-shadow: 0 0 15px rgba(0, 160, 255, .28); }
+.membership-sidebar-note { margin: auto 18px 20px; color: #7f96ac; font-size: .82rem; }
+.membership-workspace { width: min(1380px, 100%); margin: 0 auto; padding: clamp(26px, 3vw, 44px); }
+.membership-page-heading { padding: 3px 0 22px; border-bottom: 1px solid rgba(87, 186, 249, .36); }
+.membership-page-heading h1 { font-size: clamp(2.1rem, 4vw, 3.35rem); }
+.membership-page-heading h1 em { color: #d6be78; }
+.membership-page-heading p:last-child { margin: 8px 0 0; color: #c5d4e3; font-size: 1.1rem; }
+.membership-status { margin: 18px 0; }
+.membership-sign-in { margin: 0 0 20px; }
+.membership-session-banner { display: flex; align-items: center; gap: 12px; padding: 12px 15px; border-bottom: 1px solid rgba(103, 188, 244, .2); }
+.membership-session-banner p { flex: 1; margin: 0; }
+.membership-session-banner strong { color: #82d2ff; }
+.membership-session-banner > a { color: #74d2ff; font-weight: 800; }
+.membership-data-warning { margin: 16px 0; padding: 13px 16px; border: 1px solid rgba(232, 194, 93, .45); border-radius: 9px; background: rgba(68, 54, 14, .25); color: #e6deca; }
+.membership-data-warning strong { color: #f1d585; }
+.membership-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; scroll-margin-top: 22px; }
+.membership-card { padding: clamp(17px, 2vw, 25px); }
+.membership-card-heading { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid rgba(112, 187, 235, .28); }
+.membership-card-heading > span { color: #81d2ff; font-size: 1.45rem; }
+.membership-card-heading > a { margin-left: auto; color: #71d7ff; font-size: .9rem; font-weight: 800; }
+.membership-state { display: flex; align-items: center; gap: 16px; margin: 16px 0; }
+.membership-crown { display: grid; width: 74px; height: 74px; place-items: center; border: 1px solid rgba(118, 199, 255, .52); border-radius: 10px; color: #a7deff; font-size: 2rem; }
+.membership-state strong, .membership-state span { display: block; }
+.membership-state span { margin-top: 4px; color: #b2c6d9; }
+.membership-facts { margin: 12px 0 18px; }
+.membership-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(110, 151, 184, .15); }
+.membership-facts dt { color: #aebfd0; }
+.membership-facts dd { margin: 0; color: #e1eaf4; text-align: right; }
+.allowance-card { border-color: rgba(216, 78, 125, .54); background: linear-gradient(145deg, rgba(51, 15, 38, .77), rgba(8, 17, 31, .97)); }
+.allowance-value { display: flex; flex-direction: column; gap: 2px; margin: 18px 0; }
+.allowance-value strong { font: 800 1.65rem/1.2 "Barlow Condensed", Arial, sans-serif; }
+.allowance-value span { color: #b5c4d3; }
+.benefits-card { margin-top: 18px; }
+.benefits-card > p { margin: 16px 0; }
+.membership-tool-links { display: flex; flex-wrap: wrap; gap: 12px; }
+.membership-tool-links a { padding: 9px 12px; border: 1px solid rgba(70, 172, 236, .45); border-radius: 8px; }
+.membership-lower-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.membership-privacy-note { color: #9dafbf; font-size: .86rem; }
+.account-journey-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 22px; padding: 18px clamp(20px, 4vw, 64px); border-top: 1px solid rgba(69, 162, 223, .25); color: #afc1d2; }
+.account-journey-footer > a:first-child { display: flex; align-items: center; gap: 10px; margin-right: auto; color: #e3edf7; font-size: .86rem; font-weight: 800; letter-spacing: .08em; }
+.account-journey-footer img { width: 42px; height: 42px; object-fit: contain; }
+.account-journey-footer a { color: inherit; }
+
+@media (max-width: 980px) {
+  .membership-main { grid-template-columns: 205px minmax(0, 1fr); }
+  .membership-workspace { padding: 26px 22px; }
+  .activation-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .account-journey-main { width: min(100% - 28px, 600px); padding: 28px 0 38px; }
+  .registration-success-layout { grid-template-columns: 1fr; }
+  .journey-success-heading, .activation-heading { align-items: flex-start; gap: 14px; }
+  .journey-check { width: 54px; height: 54px; font-size: 34px; }
+  .journey-success-heading h1, .activation-heading h1 { font-size: clamp(2rem, 10vw, 3.1rem); }
+  .journey-verification-panel { grid-template-columns: 1fr; gap: 15px; }
+  .journey-panel-icon { width: 56px; height: 56px; font-size: 2rem; }
+  .journey-action-row { align-items: stretch; flex-direction: column; }
+  .journey-action-row > * { width: 100%; }
+  .journey-next-panel { order: 2; }
+  .activation-steps, .membership-overview-grid, .membership-lower-grid { grid-template-columns: 1fr; }
+  .membership-main { display: block; }
+  .membership-sidebar { border-right: 0; border-bottom: 1px solid rgba(88, 181, 255, .35); }
+  .membership-sidebar-player { min-height: 72px; padding: 12px 18px; }
+  .membership-side-nav { display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px 12px; }
+  .membership-side-nav a { flex: 0 0 auto; border: 1px solid rgba(104, 175, 224, .22); }
+  .membership-sidebar-note { display: none; }
+  .membership-workspace { padding: 24px 14px; }
+  .membership-session-banner { flex-wrap: wrap; }
+  .membership-session-banner p { min-width: 65%; }
+  .membership-session-banner > a { margin-left: 54px; }
+  .membership-card-heading { flex-wrap: wrap; }
+  .membership-card-heading > a { width: 100%; margin-left: 35px; }
+  .account-journey-footer { justify-content: center; gap: 15px; }
+  .account-journey-footer > a:first-child { width: 100%; justify-content: center; margin-right: 0; }
+}
+
+@media (max-width: 430px) {
+  .account-journey-page .public-home-header { padding-inline: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .journey-button { transition: none; }
+  .account-journey-page { scroll-behavior: auto; }
+}
