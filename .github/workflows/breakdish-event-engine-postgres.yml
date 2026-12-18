@@ -42,7 +42,7 @@ jobs:
         shell: bash
         env:
           REVIEWED_COMMIT: ${{ github.sha }}
-          REVIEWED_MANIFEST_SHA256: '1c0af6b19b4e212f9ac25dadb1fd23ad3c5f9835e89e1461fe8fab6628b39fd8'
+          REVIEWED_MANIFEST_SHA256: '2136a75e4109587b70af394d3fcc5b159027542d5285dc91861b64691d999148'
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

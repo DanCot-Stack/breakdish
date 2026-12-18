@@ -118,6 +118,12 @@ export function scenarioDiagnostic(result, index) {
     code: result.timedOut ? "timeout" : result.truncated ? "output-limit" :
       safeCodes.has(code) ? code : state ? "postgres" : "test-failure",
     sqlState: state, assertionLine: line ? Number(line) : null,
+    ...(stages.some(stage => text.includes(stage)) ? {
+      rollbackVerified: /"transactionRollbackVerified"\s*:\s*true/u.test(text),
+      candidateLines: (text.match(/"candidateLines"\s*:\s*\[(\d{1,5}(?:,\d{1,5}){0,7})\]/u)?.[1] ?? "")
+        .split(",").map(Number).filter(line => line > 0 && line <= 2700),
+      failedCatalogChecks: ["candidateRelationsComplete","candidateRelationDefinitionsComplete","candidateFunctionsComplete","candidateNewFunctionsComplete","candidateIndexesComplete","candidateIndexDefinitionsComplete","candidateTriggersComplete","candidateTriggerDefinitionsComplete","candidateConstraintsComplete","candidateNamedConstraintsComplete","candidateConstraintDefinitionsComplete","candidateColumnsComplete","candidateColumnDefinitionsComplete","replacedConstraintCountMatches","candidateReplacementDefinitionsComplete","baseConstraintDefinitionsAbsent","candidateWriterRolePresent","candidateTableNumberIsNullable"].filter(name => text.includes('"complete.' + name + '"'))
+    } : {}),
     exitCode: Number.isInteger(result.code) ? result.code : null
   };
 }

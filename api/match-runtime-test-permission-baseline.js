@@ -57,6 +57,15 @@ export function mapFlyerCandidateFailureLocation(cause) {
   if (lines.length > 1) {
     return Object.freeze({ candidateGuard: "duplicate-raise-message", candidateLines: Object.freeze([...lines]) });
   }
+  // PostgreSQL reports statement positions in characters, starting at 1.
+  // Reinsert the removed transaction marker when mapping to the reviewed file.
+  const position = Number(cause?.position);
+  if (Number.isSafeInteger(position) && position > 0 && position <= [...flyerWorkflowCandidateBodySql].length) {
+    const prefix = [...flyerWorkflowCandidateBodySql].slice(0, position - 1).join("");
+    const begin = /^BEGIN;\s*$/imu.exec(flyerWorkflowCandidateSql);
+    const line = prefix.split("\n").length + (prefix.length >= begin.index ? begin[0].split("\n").length - 1 : 0);
+    return Object.freeze({ candidateGuard: "statement-position", candidateLines: Object.freeze([line]) });
+  }
   return Object.freeze({
     candidateGuard: typeof cause?.code === "string" && /^[0-9A-Z]{5}$/u.test(cause.code)
       ? "unmapped-postgresql-error" : "unmapped-candidate-error",
@@ -354,7 +363,9 @@ export async function ensureFlyerWorkflowTestCandidate(adminPool, expectedDataba
         }
         let rollbackState;
         try {
-          rollbackState = await inspectFlyerWorkflowCandidateState(adminPool);
+          // Both admin slots are leased. Verify on the independent advisory-lock
+          // session, outside the rolled-back transaction, without a third lease.
+          rollbackState = await inspectFlyerWorkflowCandidateState(setupLock);
         } catch (rollbackCause) {
           throw flyerPredecessorError("flyer-predecessor-rollback-verification-failed", {
             installationAttempted: true,
@@ -542,7 +553,7 @@ export async function ensureFlyerWorkflowTestCandidate(adminPool, expectedDataba
       }
       let rollbackState;
       try {
-        rollbackState = await inspectFlyerWorkflowCandidateState(adminPool);
+        rollbackState = await inspectFlyerWorkflowCandidateState(setupLock);
       } catch (rollbackCause) {
         throw flyerPredecessorError("flyer-predecessor-postflight-rollback-verification-failed", {
           installationAttempted: true,

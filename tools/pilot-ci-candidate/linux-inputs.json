@@ -123,7 +123,7 @@
     },
     {
       "path": "api/match-runtime-test-permission-baseline.js",
-      "sha256": "55f8001935169dcd806e84445fbb6cf75d46e42abb5c3ca38b9b7f3c54aa3b76"
+      "sha256": "f6a32f9052dce830d5e37f08179b8fdf19363c588ccdeec5d52d86cf25ddd4cc"
     },
     {
       "path": "api/match-store.js",
