@@ -255,10 +255,18 @@ async function postgresProcessIds(group = null) {
   const result = await run("/usr/bin/pgrep", args, {
     label: "scoped-postgres-process-check", env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, timeoutMs: 3000
   });
-  assert(!result.truncated && !result.signal && result.stderr.trim() === "", "postgres-process-query");
-  if (result.code === 1 && result.stdout.trim() === "") return [];
-  const ids = result.stdout.trim().split(/s+/u).map(Number);
-  assert(result.code === 0 && ids.every(id => Number.isSafeInteger(id) && id > 1), "postgres-process-query-result");
+  return parsePostgresProcessIds(result);
+}
+
+// pgrep emits one decimal PID per line. Do not accept ambiguous output or
+// interpret a timed-out command as proof that no process remains.
+export function parsePostgresProcessIds(result) {
+  assert(!result.timedOut && !result.truncated && !result.signal && result.stderr.trim() === "", "postgres-process-query");
+  if (result.code === 1 && result.stdout === "") return [];
+  const lines = result.stdout.replace(/\r?\n$/u, "").split(/\r?\n/u);
+  assert(result.code === 0 && lines.every(line => /^[1-9]\d*$/u.test(line)), "postgres-process-query-result");
+  const ids = lines.map(Number);
+  assert(new Set(ids).size === ids.length && ids.every(id => Number.isSafeInteger(id) && id > 1), "postgres-process-query-result");
   return ids;
 }
 
@@ -268,6 +276,32 @@ async function assertNoPostgresBeforeStart() {
   const tcp6 = await readFile("/proc/net/tcp6", "utf8");
   const listeners = [...tcp.split("\n"), ...tcp6.split("\n")].filter((line) => /\s0A\s/u.test(line));
   assert(!listeners.some((line) => /:1538\s/u.test(line)), "postgres-default-port-unclaimed");
+}
+
+// Cold dpkg ownership searches walk the installed package indexes. Allow a
+// bounded search without retrying. Only emit classifications, never raw output.
+export async function verifyBinaryOwner(query, name, packageName, file, architecture, environment) {
+  const timeoutMs = 30_000;
+  const started = performance.now();
+  const owner = await query("/usr/bin/dpkg-query", ["-S", "--", file], {
+    label: "postgres-binary-package-owner", timeoutMs, env: environment
+  });
+  const proof = parseDpkgOwnerRecord(owner.stdout, packageName, file, architecture);
+  const reason = owner.timedOut ? "timeout" : owner.truncated ? "output-limit" :
+    owner.signal ? "signal" : owner.code !== 0 ? "nonzero-exit" :
+    !proof.unique ? "ambiguous-or-unparseable" : !proof.expectedPackage ? "unexpected-package" :
+    !proof.exactPath ? "unexpected-path" : !proof.architectureMatches ? "wrong-architecture" : null;
+  const diagnostic = {
+    check: "package-owner", binary: name, elapsedMs: Math.round(performance.now() - started),
+    timeoutMs, exitCode: Number.isInteger(owner.code) ? owner.code : null,
+    timedOut: !!owner.timedOut, truncated: !!owner.truncated, stderrPresent: !!owner.stderr,
+    lines: owner.stdout.split(/\r?\n/u).filter(line => line.trim()).length, ...proof, reason
+  };
+  if (reason) {
+    console.error(JSON.stringify(diagnostic));
+    assert(false, "runner-preflight-package-owner-" + name + "-" + reason);
+  }
+  console.log(JSON.stringify(diagnostic));
 }
 
 async function verifyPostgres16Runner() {
@@ -306,13 +340,7 @@ async function verifyPostgres16Runner() {
     assert(info.isFile() && !info.isSymbolicLink() && await realpath(file) === file && info.uid === 0 &&
       (info.mode & 0o111) !== 0 && (info.mode & 0o022) === 0,
       "runner-preflight-binary-" + name);
-    const owner = await run("/usr/bin/dpkg-query", ["-S", "--", file], {
-      label: "postgres-binary-package-owner", timeoutMs: 3_000, env: probeEnvironment
-    });
-    const ownerEvidence = parseDpkgOwnerRecord(owner.stdout, packageName, file, runnerArchitecture);
-    assert(owner.code === 0 && ownerEvidence.unique && ownerEvidence.expectedPackage && ownerEvidence.exactPath &&
-      ownerEvidence.architectureMatches,
-      "runner-preflight-package-owner-" + name);
+    await verifyBinaryOwner(run, name, packageName, file, runnerArchitecture, probeEnvironment);
   }
 
   const integrity = await run("/usr/bin/dpkg", ["--verify", "postgresql-16", "postgresql-client-16"], {
