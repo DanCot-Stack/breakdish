@@ -43,7 +43,7 @@
     },
     {
       "path": "api/coordinated-db-01-04.integration.test.mjs",
-      "sha256": "f97515d05e9386142439bf22adc912b03995a870ad9ea874e3d865d1b77a10dc"
+      "sha256": "c209786e5c71bc20204be277b3799d7b95d4618039516dcfdc2ed2a6a2fd9c99"
     },
     {
       "path": "api/event-draw-progression.js",
@@ -51,7 +51,7 @@
     },
     {
       "path": "api/event-engine-migrations-001-025.integration.test.js",
-      "sha256": "29bce43906c02c25753d71a7bd2270d30f62263dc17ccb28a9416950771b4a71"
+      "sha256": "cd97544b16128f927a62ac28d1a86a6badbb3e605df17e2dfff25844ff171866"
     },
     {
       "path": "api/event-entrant-policy.js",
@@ -123,7 +123,7 @@
     },
     {
       "path": "api/match-runtime-test-permission-baseline.js",
-      "sha256": "f6a32f9052dce830d5e37f08179b8fdf19363c588ccdeec5d52d86cf25ddd4cc"
+      "sha256": "0fea06ae7f073a7cbb875a852f1ab415660a06024444153e1540d5a4de3f9aaf"
     },
     {
       "path": "api/match-store.js",
@@ -299,7 +299,7 @@
     },
     {
       "path": "api/schema-candidates/flyer-workflow-candidate.sql",
-      "sha256": "d6d708a2510aa8ec45cbc3cf78890c8035fc95386aad0cb5f1011cb4afe50fc8"
+      "sha256": "4c78192244bd3e631ba8db24d25e041e42a84b93e71da6cd7205956e6ea4221e"
     },
     {
       "path": "api/schema-candidates/frame-one-visit-clearance-candidate.sql",

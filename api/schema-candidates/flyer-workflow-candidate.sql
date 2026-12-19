@@ -776,7 +776,7 @@ BEGIN
       USING ERRCODE='23514',CONSTRAINT='venue_table_inventory_mode_noop';
   END IF;
   IF selected_mode='single_table' THEN
-    SELECT count(*)::integer INTO active_count FROM public.venue_tables WHERE venue_id=venue_key AND active;
+    SELECT count(*)::integer INTO active_count FROM public.venue_tables AS vt WHERE vt.venue_id=venue_key AND vt.active;
     IF active_count<>1 THEN
       RAISE EXCEPTION 'A single-table venue must have exactly one active physical table.'
         USING ERRCODE='23514',CONSTRAINT='venue_single_table_inventory_count';
@@ -906,6 +906,20 @@ REVOKE ALL ON FUNCTION public.breakdish_candidate_guard_table_label() FROM PUBLI
 CREATE TRIGGER venue_tables_candidate_identity_guard
   BEFORE INSERT OR UPDATE OR DELETE ON public.venue_tables
   FOR EACH ROW EXECUTE FUNCTION public.breakdish_candidate_guard_table_label();
+
+-- 015 grants broad table writes. Retain its validation on every original
+-- field, but let the dedicated metadata guard handle metadata-only changes.
+CREATE OR REPLACE TRIGGER venue_tables_guard
+  BEFORE INSERT OR UPDATE OF id,venue_id,table_number,table_type,active,created_by,created_at OR DELETE
+  ON public.venue_tables FOR EACH ROW EXECUTE FUNCTION public.breakdish_guard_venue_table();
+-- PostgreSQL 16 requires one UPDATE column for SELECT ... FOR UPDATE/SHARE,
+-- including the lock in 024. Reject even an id=id write at statement level.
+CREATE TRIGGER venue_tables_lock_key_immutable
+  BEFORE UPDATE OF id ON public.venue_tables
+  FOR EACH STATEMENT EXECUTE FUNCTION public.breakdish_candidate_append_only();
+REVOKE INSERT,UPDATE ON public.venue_tables FROM breakdish_api_runtime_test;
+GRANT UPDATE(id) ON public.venue_tables TO breakdish_api_runtime_test;
+GRANT SELECT(venue_id,mode) ON public.venue_table_inventory_settings TO breakdish_api_runtime_test;
 
 CREATE FUNCTION public.breakdish_candidate_record_table_metadata() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -1061,7 +1075,7 @@ BEGIN
     RAISE EXCEPTION 'Physical table identity, optional details or reason are invalid.'
       USING ERRCODE='23514',CONSTRAINT='venue_table_registration_input';
   END IF;
-  SELECT verification_status INTO venue_status FROM public.venues WHERE id=venue_key FOR UPDATE;
+  SELECT v.verification_status INTO venue_status FROM public.venues AS v WHERE v.id=venue_key FOR UPDATE;
   IF NOT FOUND OR venue_status<>'verified' THEN
     RAISE EXCEPTION 'Only verified venues can receive physical table inventory.'
       USING ERRCODE='23503',CONSTRAINT='venue_table_registration_venue';
@@ -1072,7 +1086,7 @@ BEGIN
     RAISE EXCEPTION 'Venue table inventory settings were not found.'
       USING ERRCODE='23503',CONSTRAINT='venue_table_registration_settings';
   END IF;
-  SELECT count(*)::integer INTO active_count FROM public.venue_tables WHERE venue_id=venue_key AND active;
+  SELECT count(*)::integer INTO active_count FROM public.venue_tables AS vt WHERE vt.venue_id=venue_key AND vt.active;
   IF inventory_mode='single_table' AND active_count>0 THEN
     RAISE EXCEPTION 'This venue is configured with exactly one physical table.'
       USING ERRCODE='23514',CONSTRAINT='venue_single_table_inventory_count';
@@ -1110,7 +1124,7 @@ BEGIN
     RAISE EXCEPTION 'Physical table deactivation requires a valid reason.'
       USING ERRCODE='23514',CONSTRAINT='venue_table_deactivation_reason';
   END IF;
-  SELECT verification_status INTO venue_status FROM public.venues WHERE id=venue_key FOR UPDATE;
+  SELECT v.verification_status INTO venue_status FROM public.venues AS v WHERE v.id=venue_key FOR UPDATE;
   IF NOT FOUND OR venue_status<>'verified' THEN
     RAISE EXCEPTION 'Only verified venues can have managed physical table inventory.'
       USING ERRCODE='23503',CONSTRAINT='venue_table_deactivation_venue';
@@ -1133,7 +1147,7 @@ BEGIN
       USING ERRCODE='23514',CONSTRAINT='venue_table_active_reservation';
   END IF;
   IF inventory_mode='single_table' THEN
-    SELECT count(*)::integer INTO active_count FROM public.venue_tables WHERE venue_id=venue_key AND active;
+    SELECT count(*)::integer INTO active_count FROM public.venue_tables AS vt WHERE vt.venue_id=venue_key AND vt.active;
     IF active_count<=1 THEN
       RAISE EXCEPTION 'A single-table venue must retain its one active physical table.'
         USING ERRCODE='23514',CONSTRAINT='venue_single_table_inventory_count';
@@ -1845,6 +1859,9 @@ GRANT INSERT ON public.venue_table_metadata_events TO breakdish_flyer_state_writ
 GRANT INSERT ON public.venue_table_lifecycle_events TO breakdish_flyer_state_writer;
 GRANT USAGE,SELECT ON SEQUENCE public.venue_table_lifecycle_events_id_seq TO breakdish_flyer_state_writer;
 GRANT INSERT ON public.venue_tables TO breakdish_flyer_state_writer;
+-- The original 015 audit trigger runs as the caller of the table write.
+REVOKE INSERT ON public.venue_table_events FROM breakdish_api_runtime_test;
+GRANT INSERT(venue_table_id,actor_user_id,action,reason) ON public.venue_table_events TO breakdish_flyer_state_writer;
 GRANT UPDATE(active,table_manufacturer,table_model) ON public.venue_tables TO breakdish_flyer_state_writer;
 GRANT UPDATE(mode,updated_by,updated_at) ON public.venue_table_inventory_settings TO breakdish_flyer_state_writer;
 GRANT EXECUTE ON FUNCTION public.breakdish_event_has_permission(uuid,text,text)
@@ -1998,6 +2015,18 @@ BEGIN
 END;
 $$;
 
+-- Migration 007's varchar(20) cannot store the 27-character event mode.
+-- Extend it within this transaction only, before enabling either new check.
+DO $attestation_width$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='matches' AND column_name='confirmation_mode'
+      AND data_type='character varying' AND character_maximum_length=20 AND is_nullable='NO') THEN
+    RAISE EXCEPTION 'Unexpected match confirmation column before Flyer setup.';
+  END IF;
+END;
+$attestation_width$;
+ALTER TABLE public.matches ALTER COLUMN confirmation_mode TYPE varchar(32);
 ALTER TABLE public.matches DROP CONSTRAINT matches_confirmation_mode_check;
 ALTER TABLE public.matches ADD CONSTRAINT matches_confirmation_mode_check
   CHECK (confirmation_mode IN ('both_sides','owner_attestation','event_organizer_attestation'));
@@ -2545,6 +2574,12 @@ BEGIN
      pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_tables','INSERT') OR
      pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_tables','UPDATE') OR
      pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_tables','DELETE') OR
+     pg_catalog.has_any_column_privilege('breakdish_api_runtime_test','public.venue_tables','INSERT') OR
+     pg_catalog.has_any_column_privilege('breakdish_api_runtime_test','public.venue_table_events','INSERT') OR
+     NOT pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.venue_tables','id','UPDATE') OR
+     EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid='public.venue_tables'::regclass
+       AND a.attnum>0 AND NOT a.attisdropped AND a.attname<>'id'
+       AND pg_catalog.has_column_privilege('breakdish_api_runtime_test',a.attrelid,a.attnum,'UPDATE')) OR
      pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','INSERT') OR
      pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','UPDATE') OR
      pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','DELETE') OR
@@ -2570,7 +2605,6 @@ BEGIN
      NOT pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.match_event_entry_sides','entry_id','INSERT') OR
      NOT pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.match_event_entry_sides','created_by','INSERT') OR
      pg_catalog.has_any_column_privilege('breakdish_api_runtime_test','public.match_event_entry_sides','UPDATE') OR
-     pg_catalog.has_any_column_privilege('breakdish_api_runtime_test','public.match_event_entry_sides','DELETE') OR
      NOT pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.match_frame_players','event_entry_id','INSERT') OR
      pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.venue_tables','table_manufacturer','UPDATE') OR
      pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.venue_tables','table_model','UPDATE') OR
@@ -2612,6 +2646,8 @@ BEGIN
      NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.tournament_event_draws','id','UPDATE') OR
      NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.competition_entries','id','UPDATE') OR
      NOT pg_catalog.has_table_privilege('breakdish_flyer_state_writer','public.venue_tables','INSERT') OR
+     EXISTS (SELECT 1 FROM unnest(ARRAY['venue_table_id','actor_user_id','action','reason']) AS c(col)
+       WHERE NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_table_events',c.col,'INSERT')) OR
      NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_tables','active','UPDATE') OR
      NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_tables','table_manufacturer','UPDATE') OR
      NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_tables','table_model','UPDATE') OR

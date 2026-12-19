@@ -1053,7 +1053,8 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       throw error;
     } finally { bootstrap.release(); }
 
-    const eventStore = createTournamentStore(runtime, { flyerAttendanceEnabled: true });
+    const eventStore = createTournamentStore(runtime, { flyerAttendanceEnabled: true,
+      textPhysicalTableIdentitiesEnabled: true, venueTableMetadataEnabled: true });
     const startsAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
     // Two tables, four quarter-finals, then two semi-finals and the final.
     const endsAt = new Date(Date.parse(startsAt) + 8 * 60 * 60 * 1000).toISOString();
@@ -1071,6 +1072,17 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
         tableNumber, reason: `Register disposable DB-03 physical table ${tableNumber}.`
       }));
     }
+    // A row lock is required by 024 and by manual and automatic allocations.
+    // It must never permit a direct write, even one that sets id to itself.
+    const firstTable = syntheticFlyerTables[0].id;
+    assert.equal((await runtime.query("SELECT id FROM public.venue_tables WHERE id=$1 FOR UPDATE", [firstTable])).rowCount, 1);
+    await assert.rejects(runtime.query("UPDATE public.venue_tables SET id=id WHERE id=$1", [firstTable]),
+      error => error.code === "55000");
+    await assert.rejects(runtime.query("UPDATE public.venue_tables SET active=false WHERE id=$1", [firstTable]),
+      error => error.code === "42501");
+    await assert.rejects(runtime.query("INSERT INTO public.venue_table_events DEFAULT VALUES"),
+      error => error.code === "42501");
+    assert.equal((await admin.query("SELECT count(*)::int AS n FROM public.venue_table_events WHERE venue_table_id=$1 AND action='added'",[firstTable])).rows[0].n, 1);
     // The event explicitly selects only a subset of the venue inventory. The
     // remaining tables are intentionally unavailable to this Flyer.
     const flyerAvailableTables = syntheticFlyerTables.slice(0, 2);

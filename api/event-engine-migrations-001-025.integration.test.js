@@ -128,7 +128,7 @@ before(async () => {
 
   admin = new Pool({ connectionString: adminUrl, max: 3, connectionTimeoutMillis: 5000 });
   runtime = new Pool({ connectionString: runtimeUrl, max: 5, connectionTimeoutMillis: 5000 });
-  eventStore = createTournamentStore(runtime);
+  eventStore = createTournamentStore(runtime, { textPhysicalTableIdentitiesEnabled: true, venueTableMetadataEnabled: true });
   matchStore = createMatchStore(runtime, { scopedCorrectionFunctions: true });
 
   const target = await admin.query(`
@@ -214,7 +214,7 @@ before(async () => {
     table_register_operation: true, table_deactivate_operation: true,
     table_mode_operation: true, table_metadata_operation: true
   });
-  await admin.query(`GRANT SELECT (venue_id,mode) ON public.venue_table_inventory_settings TO breakdish_api_runtime_test`);
+  assert.equal((await runtime.query("SELECT venue_id,mode FROM public.venue_table_inventory_settings LIMIT 0")).rowCount,0);
   await assertMatchRuntimeTestPermissionBoundary(admin, runtime);
 });
 

@@ -459,6 +459,14 @@ export async function ensureFlyerWorkflowTestCandidate(adminPool, expectedDataba
       NOT pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_tables','INSERT') AND
       NOT pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_tables','UPDATE') AND
       NOT pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_tables','DELETE') AND
+      NOT pg_catalog.has_any_column_privilege('breakdish_api_runtime_test','public.venue_tables','INSERT') AND
+      NOT pg_catalog.has_any_column_privilege('breakdish_api_runtime_test','public.venue_table_events','INSERT') AND
+      pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.venue_tables','id','UPDATE') AND
+      NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid='public.venue_tables'::regclass
+        AND a.attnum>0 AND NOT a.attisdropped AND a.attname<>'id'
+        AND pg_catalog.has_column_privilege('breakdish_api_runtime_test',a.attrelid,a.attnum,'UPDATE')) AND
+      pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','venue_id','SELECT') AND
+      pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','mode','SELECT') AND
       NOT pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','INSERT') AND
       NOT pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','UPDATE') AND
       NOT pg_catalog.has_table_privilege('breakdish_api_runtime_test','public.venue_table_inventory_settings','DELETE') AND
@@ -503,6 +511,8 @@ export async function ensureFlyerWorkflowTestCandidate(adminPool, expectedDataba
       pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.matches','venue_id','UPDATE') AND
       pg_catalog.has_table_privilege('breakdish_flyer_state_writer','public.league_memberships','SELECT') AND
       pg_catalog.has_table_privilege('breakdish_flyer_state_writer','public.venue_tables','INSERT') AND
+      NOT EXISTS (SELECT 1 FROM unnest(ARRAY['venue_table_id','actor_user_id','action','reason']) AS c(col)
+        WHERE NOT pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_table_events',c.col,'INSERT')) AND
       pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_tables','active','UPDATE') AND
       pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_tables','table_manufacturer','UPDATE') AND
       pg_catalog.has_column_privilege('breakdish_flyer_state_writer','public.venue_tables','table_model','UPDATE') AND
@@ -707,6 +717,8 @@ async function inspectFlyerWorkflowCandidateState(adminPool) {
           'matches_base_definition',CASE
             WHEN con.oid IS NULL THEN false
             WHEN expected.constraint_name='matches_confirmation_mode_check' THEN
+              EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='matches'
+                AND column_name='confirmation_mode' AND data_type='character varying' AND character_maximum_length=20 AND is_nullable='NO') AND
               pg_catalog.pg_get_constraintdef(con.oid) NOT LIKE '%event_organizer_attestation%' AND
               pg_catalog.pg_get_constraintdef(con.oid) LIKE '%both_sides%' AND
               pg_catalog.pg_get_constraintdef(con.oid) LIKE '%owner_attestation%' AND
@@ -728,6 +740,8 @@ async function inspectFlyerWorkflowCandidateState(adminPool) {
           'matches_candidate_definition',CASE
             WHEN con.oid IS NULL THEN false
             WHEN expected.constraint_name='matches_confirmation_mode_check' THEN
+              EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='matches'
+                AND column_name='confirmation_mode' AND data_type='character varying' AND character_maximum_length=32 AND is_nullable='NO') AND
               pg_catalog.pg_get_constraintdef(con.oid) LIKE '%event_organizer_attestation%' AND
               pg_catalog.pg_get_constraintdef(con.oid) LIKE '%both_sides%' AND
               pg_catalog.pg_get_constraintdef(con.oid) LIKE '%owner_attestation%' AND
