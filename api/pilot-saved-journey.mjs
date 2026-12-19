@@ -14,8 +14,9 @@ async function checkHttp(runtime, eventId, privateMatchId) {
   let auth;
   const app = createApp({
     getAuthInstance: async () => auth,
-    getMatchStore: async () => createMatchStore(runtime, { scoringControlEnabled: true }),
-    getTournamentStore: async () => createTournamentStore(runtime, { flyerAttendanceEnabled: true })
+    getMatchStore: async () => createMatchStore(runtime, { scoringControlEnabled: true, scopedCorrectionFunctions: true }),
+    getTournamentStore: async () => createTournamentStore(runtime, { flyerAttendanceEnabled: true,
+      textPhysicalTableIdentitiesEnabled: true, venueTableMetadataEnabled: true })
   });
   const server = app.listen(0, "127.0.0.1");
   try {
@@ -55,7 +56,8 @@ export async function verifySavedPilotJourney(runtime, { firstOperator, secondOp
     session_user=current_user AND inet_server_addr() = '127.0.0.1'::inet AND
     (SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()) AS secure`);
   assert.deepEqual(identity.rows, [{ db: "breakdish_event_engine_025_test", role: "breakdish_api_runtime_test", secure: true }]);
-  const openStore = () => createMatchStore(runtime, { scoringControlEnabled: true, oneVisitClearanceEnabled: true });
+  const openStore = () => createMatchStore(runtime, { scoringControlEnabled: true, oneVisitClearanceEnabled: true,
+    scopedCorrectionFunctions: true });
   const store = openStore();
   const invitations = createPracticeInvitationStore(runtime, store);
   const invite = await invitations.create(firstOperator, {

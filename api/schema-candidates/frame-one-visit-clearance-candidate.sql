@@ -9,6 +9,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+SET LOCAL search_path = pg_catalog, public, pg_temp;
 
 -- Check target and migration identity before taking a table lock. A mismatched
 -- target exits before this candidate touches application relations.
@@ -97,6 +98,28 @@ BEGIN
 END;
 $one_visit_clearance_preflight$;
 
+-- Migration 012 counts dish and counter_dish with e.event_type. PostgreSQL
+-- rejects ALTER TYPE while a rewrite rule reads that column (0A000).
+-- Keep the view OID, grants, owner and its two dependent aggregate views.
+-- The empty signature is transaction-local and never committed to readers.
+DO $check_statistics_dependency$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_depend d
+      JOIN pg_catalog.pg_rewrite r ON r.oid=d.objid
+      JOIN pg_catalog.pg_attribute a ON a.attrelid=d.refobjid AND a.attnum=d.refobjsubid
+     WHERE d.classid='pg_catalog.pg_rewrite'::regclass AND d.refclassid='pg_catalog.pg_class'::regclass
+       AND r.ev_class='public.match_player_statistics'::regclass AND r.rulename='_RETURN'
+       AND d.refobjid='public.match_frame_events'::regclass AND a.attname='event_type'
+  ) THEN RAISE EXCEPTION 'Missing Migration 012 frame statistics dependency.'; END IF;
+END;
+$check_statistics_dependency$;
+CREATE OR REPLACE VIEW public.match_player_statistics AS
+  SELECT NULL::text AS user_id, NULL::varchar(24) AS match_type, NULL::boolean AS is_official,
+    NULL::integer AS matches_played, NULL::integer AS matches_won, NULL::integer AS matches_lost,
+    NULL::bigint AS frames_played, NULL::bigint AS frames_won, NULL::bigint AS frames_lost,
+    NULL::bigint AS dishes, NULL::bigint AS counter_dishes, NULL::numeric AS win_percentage
+  WHERE false;
 ALTER TABLE public.match_frame_events
   DROP CONSTRAINT match_frame_events_event_type_check;
 ALTER TABLE public.match_frame_events
@@ -104,6 +127,43 @@ ALTER TABLE public.match_frame_events
 ALTER TABLE public.match_frame_events
   ADD CONSTRAINT match_frame_events_event_type_check
   CHECK (event_type IN ('dish', 'counter_dish', 'one_visit_clearance'));
+
+-- Restore the exact Migration 012 projection under the fixed search path.
+CREATE OR REPLACE VIEW public.match_player_statistics AS
+    WITH frame_totals AS (
+      SELECT fp.match_id, fp.user_id,
+        count(*) FILTER (WHERE fp.user_id IS NOT NULL AND f.status = 'completed')::integer AS frames_played,
+        count(*) FILTER (WHERE fp.user_id IS NOT NULL AND f.status = 'completed' AND f.winner_side = fp.side)::integer AS frames_won,
+        count(*) FILTER (WHERE fp.user_id IS NOT NULL AND f.status = 'completed' AND f.winner_side <> fp.side)::integer AS frames_lost,
+        count(*) FILTER (WHERE fp.user_id IS NOT NULL AND f.status = 'completed' AND f.winner_side = fp.side AND e.event_type = 'dish')::integer AS dishes,
+        count(*) FILTER (WHERE fp.user_id IS NOT NULL AND f.status = 'completed' AND f.winner_side = fp.side AND e.event_type = 'counter_dish')::integer AS counter_dishes
+      FROM match_frame_players fp JOIN match_frames f USING (match_id, frame_number)
+      LEFT JOIN match_frame_events e ON e.match_id = fp.match_id AND e.frame_number = fp.frame_number AND e.user_id = fp.user_id
+      WHERE fp.user_id IS NOT NULL GROUP BY fp.match_id, fp.user_id
+    ), player_rows AS (
+      SELECT mp.match_id, mp.user_id, mp.side, m.match_type, m.is_official, m.status,
+        (m.status = 'completed') AS match_completed,
+        CASE WHEN m.status = 'completed' AND coalesce(ft.frames_played, 0) > 0 THEN sb.winner_side = mp.side END AS match_won,
+        CASE WHEN m.status = 'completed' AND coalesce(ft.frames_played, 0) > 0 THEN sb.winner_side IS NOT NULL AND sb.winner_side <> mp.side END AS match_lost,
+        coalesce(ft.frames_played, 0) AS frames_played, coalesce(ft.frames_won, 0) AS frames_won,
+        coalesce(ft.frames_lost, 0) AS frames_lost, coalesce(ft.dishes, 0) AS dishes,
+        coalesce(ft.counter_dishes, 0) AS counter_dishes
+      FROM match_participants mp JOIN matches m ON m.id = mp.match_id AND m.test_only = false
+      JOIN match_scoreboard sb ON sb.match_id = m.id
+      LEFT JOIN frame_totals ft ON ft.match_id = mp.match_id AND ft.user_id = mp.user_id
+    )
+    SELECT user_id, match_type, is_official,
+      count(*) FILTER (WHERE match_completed AND frames_played > 0)::integer AS matches_played,
+      count(*) FILTER (WHERE match_won)::integer AS matches_won,
+      count(*) FILTER (WHERE match_lost)::integer AS matches_lost,
+      coalesce(sum(frames_played) FILTER (WHERE match_completed), 0)::bigint AS frames_played,
+      coalesce(sum(frames_won) FILTER (WHERE match_completed), 0)::bigint AS frames_won,
+      coalesce(sum(frames_lost) FILTER (WHERE match_completed), 0)::bigint AS frames_lost,
+      coalesce(sum(dishes) FILTER (WHERE match_completed), 0)::bigint AS dishes,
+      coalesce(sum(counter_dishes) FILTER (WHERE match_completed), 0)::bigint AS counter_dishes,
+      round(100.0 * count(*) FILTER (WHERE match_won) /
+        nullif(count(*) FILTER (WHERE match_completed AND frames_played > 0), 0), 2) AS win_percentage
+    FROM player_rows GROUP BY user_id, match_type, is_official;
 
 DO $one_visit_clearance_postcondition$
 DECLARE
@@ -130,4 +190,15 @@ BEGIN
 END;
 $one_visit_clearance_postcondition$;
 
+DO $verify_statistics_restored$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_rewrite r ON r.oid=d.objid
+      JOIN pg_catalog.pg_attribute a ON a.attrelid=d.refobjid AND a.attnum=d.refobjsubid
+     WHERE d.classid='pg_catalog.pg_rewrite'::regclass AND d.refclassid='pg_catalog.pg_class'::regclass
+       AND r.ev_class='public.match_player_statistics'::regclass AND r.rulename='_RETURN'
+       AND d.refobjid='public.match_frame_events'::regclass AND a.attname='event_type'
+  ) THEN RAISE EXCEPTION 'Frame statistics dependency was not restored.'; END IF;
+END;
+$verify_statistics_restored$;
 COMMIT;

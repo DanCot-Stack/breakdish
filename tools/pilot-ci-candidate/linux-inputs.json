@@ -43,7 +43,7 @@
     },
     {
       "path": "api/coordinated-db-01-04.integration.test.mjs",
-      "sha256": "c209786e5c71bc20204be277b3799d7b95d4618039516dcfdc2ed2a6a2fd9c99"
+      "sha256": "3999b4d05af20d4b801744c6bbcd2175b5b3cfee28c280c59cb6b67b56b52ed6"
     },
     {
       "path": "api/event-draw-progression.js",
@@ -247,7 +247,7 @@
     },
     {
       "path": "api/pilot-saved-journey.mjs",
-      "sha256": "9e0a9062a467be560d6ca2a6e00d179ad7eb15518abe76478c72255e2fabbb23"
+      "sha256": "f053cd8491961f8f7f2420f01bff126b3e36e128a6143ecac6e8ed79b45a8480"
     },
     {
       "path": "api/platform-role-store.js",
@@ -303,7 +303,7 @@
     },
     {
       "path": "api/schema-candidates/frame-one-visit-clearance-candidate.sql",
-      "sha256": "e06550ccdd09695ec70bfeeccb250d944b9a01a901d05e80a1003f59bc6328b8"
+      "sha256": "9ccc705de926fc84e0c64d8b33e267a6c0a0eef9aca3c5b6b50aff355ed0e05a"
     },
     {
       "path": "api/schema-candidates/guest-match-participant-lock-correction.sql",

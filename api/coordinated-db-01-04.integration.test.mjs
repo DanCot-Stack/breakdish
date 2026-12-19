@@ -119,6 +119,19 @@ async function assertCandidateRolledBack(admin, sql, candidateName, marker) {
   } finally { client.release(); }
 }
 
+async function statisticsViewContract(admin) {
+  const result = await admin.query(`
+    SELECT c.oid, c.relname, c.relowner, c.relacl::text AS grants,
+           pg_catalog.pg_get_viewdef(c.oid, false) AS definition
+      FROM pg_catalog.pg_class c
+     WHERE c.relnamespace='public'::regnamespace AND c.relkind='v'
+       AND c.relname IN ('match_player_statistics','practice_player_statistics',
+                         'official_competitive_player_statistics')
+     ORDER BY c.relname`);
+  assert.equal(result.rowCount, 3, "All three statistics projections must be present");
+  return result.rows;
+}
+
 async function assertOneVisitClearanceCandidateRolledBack(admin, sql) {
   const injectionPoint = "ALTER TABLE public.match_frame_events\n  DROP CONSTRAINT match_frame_events_event_type_check;";
   const injectedSql = sql.replace(injectionPoint,
@@ -259,10 +272,13 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     `, [allCandidateObjects]);
     assert.deepEqual(existing.rows, [], "Candidate tables must not already exist on this fresh disposable database.");
 
+    const statisticsBefore = await statisticsViewContract(admin);
     for (const [index, file] of candidateFiles.entries()) {
       const sql = await readFile(new URL(file, import.meta.url), "utf8");
       if (file === "schema-candidates/frame-one-visit-clearance-candidate.sql") {
         await assertOneVisitClearanceCandidateRolledBack(admin, sql);
+        assert.deepEqual(await statisticsViewContract(admin), statisticsBefore,
+          "Injected failure must restore the original view definitions, identities, owners and grants");
       } else if (file === "schema-candidates/competitive-singles-invitations-candidate.sql") {
         await assertCompetitiveSinglesCandidateRolledBack(admin, sql);
       } else {
@@ -274,14 +290,34 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       `, [candidateGroups[index]]);
       assert.deepEqual(rollbackObjects.rows, [], `${file} must leave no candidate objects after the injected rollback.`);
       const client = await admin.connect();
+      let discard = false;
+      let step = "begin";
       try {
         if (!sql.includes("BEGIN;")) await client.query("BEGIN");
+        step = "apply";
         await client.query(sql);
+        step = "commit";
         if (!sql.includes("COMMIT;")) await client.query("COMMIT");
       } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
+        let rollback = "unverified";
+        try {
+          const result = await client.query("ROLLBACK");
+          if (result.command === "ROLLBACK") rollback = "acknowledged";
+        } catch { discard = true; }
+        // No SQL, identifiers, messages, paths or connection values in the hosted log.
+        const state = /^(?:0A000|2BP01|(?:[0-9]{2}|P0|XX|BD|HV|F0)[A-Z0-9]{3})$/u.test(error?.code)
+          ? error.code : "unknown";
+        const pos = Number(error?.position);
+        const at = Number.isInteger(pos) && pos > 0 && pos <= Array.from(sql).length
+          ? Array.from(sql).slice(0,pos-1).filter(c=>c==="\n").length+1 : 0;
+        const block = Number(error?.where?.match(/\bline (\d{1,4}) at /u)?.[1] ?? 0);
+        console.error(`BD_CANDIDATE_FAILURE ${index+1} ${step} ${state} ${at} ${block} ${rollback}`);
         throw error;
-      } finally { client.release(); }
+      } finally { client.release(discard); }
+      if (file === "schema-candidates/frame-one-visit-clearance-candidate.sql") {
+        assert.deepEqual(await statisticsViewContract(admin), statisticsBefore,
+          "Widening the achievement type must preserve all statistics views and their authority");
+      }
     }
 
     const oneVisitCandidatePostcondition = await admin.query(`
@@ -650,6 +686,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     process.env.BREAKDISH_ONE_VISIT_CLEARANCE_ENABLED = "true";
     process.env.BREAKDISH_COMPETITIVE_SINGLES_INVITATIONS_ENABLED = "true";
     const scoringStore = createMatchStore(runtime, {
+      scopedCorrectionFunctions: true,
       scoringControlEnabled: true,
       oneVisitClearanceEnabled: true,
       competitiveSinglesInvitations: true
@@ -1142,7 +1179,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // assignments into the protected shared reservation ledger. The Match
     // Store changes only the authorized event assignment; its status trigger
     // records and later releases the mirrored reservation transactionally.
-    const flyerMatchStore = createMatchStore(runtime);
+    const flyerMatchStore = createMatchStore(runtime, { scopedCorrectionFunctions: true });
     const expectedFlyerStatistics = new Map(flyerPlayers.map((player) => [player.id, {
       matchesPlayed: 0, matchesWon: 0, matchesLost: 0, framesWon: 0, framesLost: 0
     }]));

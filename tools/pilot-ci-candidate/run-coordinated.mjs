@@ -99,7 +99,7 @@ const safeCodes = new Set(["ERR_ASSERTION", "ERR_TEST_FAILURE", "ERR_MODULE_NOT_
   "ECONNRESET", "ECONNREFUSED", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
   "ERR_TLS_CERT_ALTNAME_INVALID"]);
 function sqlState(value) {
-  return typeof value === "string" && /^(?:[0-9]{2}|P0|XX|BD|HV|F0)[A-Z0-9]{3}$/u.test(value) ? value : null;
+  return typeof value === "string" && /^(?:0A000|2BP01|(?:[0-9]{2}|P0|XX|BD|HV|F0)[A-Z0-9]{3})$/u.test(value) ? value : null;
 }
 
 // Only fixed labels, validated code fields and a line from the selected test's
@@ -108,6 +108,17 @@ export function scenarioDiagnostic(result, index) {
   const file = files[index];
   assert(file, "unsupported-scenario");
   const text = result.stdout + "\n" + result.stderr;
+  const markers = [...text.matchAll(/^[ \t]*(?:# )?BD_CANDIDATE_FAILURE ([1-6]) (begin|apply|commit) ([A-Z0-9]{5}|unknown) (\d{1,4}) (\d{1,4}) (acknowledged|unverified)\r?$/gmu)];
+  if (index === 0 && markers.length === 1 && !result.timedOut && !result.truncated) {
+    const [,ordinal,step,raw,statement,block,rollback] = markers[0];
+    const candidate = ["player-pro-entitlements","match-scoring-control","flyer-attendance",
+      "problem-reporting-notification","frame-one-visit-clearance","competitive-singles-invitations"][Number(ordinal)-1];
+    const state = sqlState(raw);
+    return { scenario:1, file, stage:"candidate-"+step, candidate:candidate+"-candidate.sql",
+      code:state?"postgres":"test-failure",sqlState:state,statementLine:Number(statement)||null,
+      blockLine:Number(block)||null,rollbackAcknowledged:rollback==="acknowledged",
+      exitCode:Number.isInteger(result.code)?result.code:null };
+  }
   const code = text.match(/^\s+code:\s+['"]?([A-Z_0-9]{1,64})['"]?\s*$/mu)?.[1];
   const state = sqlState(code) ?? sqlState(text.match(/"sqlState"\s*:\s*"([A-Z0-9]{5})"/u)?.[1]);
   const frame = text.split("\n").find(line => line.includes("/" + file + ":") &&
