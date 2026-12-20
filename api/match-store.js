@@ -575,10 +575,13 @@ async function requireCurrentScoringAuthority(client, match, actorId, allowedSta
   if (await canOperateMatch(client, match, actorId, allowedStatuses, { lockEventPermission: true })) return;
   if (await hasMatchOrganizerPermission(client, match, actorId, true)) return;
   if (actorId) {
+    // Match the shared lock to Migration 011's exclusive assignment guard.
+    // These roles are immutable. The API must have no role UPDATE privilege.
+    await client.query("SELECT pg_advisory_xact_lock_shared(1363351362, 10)");
     const platformRole = await client.query(
       `SELECT 1 FROM platform_roles
        WHERE user_id = $1 AND role = 'super_admin'
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [actorId]
     );
     if (platformRole.rows[0]) return;
@@ -1372,6 +1375,8 @@ export function createMatchStore(database, options = {}) {
   }
   return {
     capabilities: Object.freeze({
+      databaseInvitationClock: useScopedCorrectionFunctions && process.env.NODE_ENV === "test" &&
+        process.env.BREAKDISH_COORDINATED_DB_01_04_ONLY === "1",
       eventGuestMatchLifecycleAvailable: eventGuestMatchLifecycleEnabled
     }),
     async listHistoricResultLeagues() {

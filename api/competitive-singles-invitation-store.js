@@ -90,7 +90,9 @@ export function createCompetitiveSinglesInvitationStore(database, matchStore) {
       const tokenDigest = digestCompetitiveSinglesInvitationToken(token);
       const frames = format.frames.map(({ frameNumber, type }) => ({ frameNumber, type }));
       const invitation = await withActorTransaction(database, actorId, async (client) => {
-        const account = await client.query('SELECT id FROM "user" WHERE id=$1 FOR UPDATE', [actorId]);
+        const account = await client.query(`SELECT id FROM "user"
+          CROSS JOIN (SELECT pg_catalog.pg_advisory_xact_lock(1886417006,pg_catalog.hashtext($1::text))) AS guard
+          WHERE id=$1`, [actorId]);
         if (!account.rows[0]) throw new LeagueStoreError(401, "Sign in with a registered player account to create a challenge.");
         const open = await client.query(
           `SELECT count(*)::integer AS total FROM competitive_singles_invitations

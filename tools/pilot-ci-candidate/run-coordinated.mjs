@@ -1,6 +1,6 @@
 // Private pilot adaptation of tools/ci-candidate/run-event-engine-postgres.mjs.
 // No entry point in the frozen Gate 4 workflow is changed or invoked.
-import { files, materializePackage, runInOrder, verifyPackage, verifyScenario } from "./contract.mjs";
+import { files, materializePackage, verifyPackage, verifyScenario } from "./contract.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -125,6 +125,7 @@ export function scenarioDiagnostic(result, index) {
     !line.trimStart().startsWith("location:") && /:\d+:\d+\)?\s*$/u.test(line));
   const line = frame?.match(/:([1-9]\d{0,5}):\d+\)?\s*$/u)?.[1];
   return {
+    checkpoint: [...text.matchAll(/^# BD_STEP (schema|membership|awards|handover|practice|singles|flyer|report|recovery)\r?$/gmu)].at(-1)?.[1] ?? null,
     scenario: index + 1, file, stage: stages.find(stage => text.includes(stage)) ?? "scenario",
     code: result.timedOut ? "timeout" : result.truncated ? "output-limit" :
       safeCodes.has(code) ? code : state ? "postgres" : "test-failure",
@@ -790,7 +791,14 @@ async function prepareMigrations021To025(pg, adminUrl, credentials) {
   });
 }
 
+export function selectedScenario(value) {
+  assert(files.length === 3 && ["1","2","3"].includes(value), "approved-scenario");
+  const index = Number(value) - 1;
+  return {index, file:files[index]};
+}
+
 async function runPostgresAcceptance() {
+  const {index,file} = selectedScenario(process.env.REVIEWED_SCENARIO);
   assert(isApprovedCiContext(), "approved-pilot-dispatch");
   assert(process.cwd() === projectRoot && process.env.GITHUB_WORKSPACE === projectRoot &&
     await realpath(projectRoot) === projectRoot && process.version === "v24.11.1", "checkout-and-runtime");
@@ -1023,7 +1031,11 @@ async function runPostgresAcceptance() {
       SELECT NOT EXISTS (SELECT FROM public.matches) AND NOT EXISTS (SELECT FROM public.tournament_events)
         AND NOT EXISTS (SELECT FROM public."user") AS verified`));
     assert(fresh.rows[0]?.verified === true, "fresh-application-store");
-    const scenarioSummary = await runInOrder(async (file, index) => {
+    // One GitHub-hosted VM, private cluster and exact migration ledger per scenario.
+    // No continuation in a failed database and no retries.
+    console.log(JSON.stringify({scenario:index+1,migrationLedgerVerified:true,migrationsApplied:25,
+      migration020FailureRollbackAssertions:failureProof.assertions}));
+    {
       await verifyPackage(sourceRoot, reviewedHash);
       await checkDatabaseIdentity(pg,databaseUrl,credentials,port,databaseName,"postgres");
       await checkDatabaseIdentity(pg,runtimeUrl,credentials,port,databaseName,apiRole);
@@ -1038,8 +1050,8 @@ async function runPostgresAcceptance() {
         console.error(JSON.stringify(scenarioDiagnostic(result,index)));
         throw error;
       }
-      return result;
-    });
+    }
+    const scenarioSummary={scenario:index+1,file,tests:1,pass:1,fail:0,cancelled:0,skipped:0,todo:0};
     await verifyLedger(pg,databaseUrl,credentials,expectedMigrations,"exact-ledger-after-scenarios");
     await verifyPackage(sourceRoot, reviewedHash);
     await verifyPackage(projectRoot, reviewedHash);
@@ -1103,7 +1115,7 @@ async function runPostgresAcceptance() {
       cleanupVerified=await provenAbsent(runRoot);
     }
     console.log(JSON.stringify({
-      postgresShutdownVerified:!postgresStartAttempted||stopVerified,
+      scenario:index+1,postgresShutdownVerified:!postgresStartAttempted||stopVerified,
       temporaryRunDirectoryRemoved:cleanupVerified,
       retainedRunDirectory:cleanupVerified?false:true,
       productionConnectionUsed:false

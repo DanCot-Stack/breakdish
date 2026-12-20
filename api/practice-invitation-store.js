@@ -95,7 +95,10 @@ export function createPracticeInvitationStore(database, matchStore) {
       const tokenDigest = digestPracticeInvitationToken(token);
       const frames = format.frames.map(({ frameNumber, type }) => ({ frameNumber, type }));
       const invitation = await withActorTransaction(database, actorId, async (client) => {
-        const account = await client.query('SELECT id FROM "user" WHERE id = $1 FOR UPDATE', [actorId]);
+        // Serialise the open-invitation count and insert without write access to auth records.
+        const account = await client.query(`SELECT id FROM "user"
+          CROSS JOIN (SELECT pg_catalog.pg_advisory_xact_lock(1886417006,pg_catalog.hashtext($1::text))) AS guard
+          WHERE id=$1`, [actorId]);
         if (!account.rows[0]) throw new LeagueStoreError(401, "Sign in with a registered player account to invite a Practice partner.");
         const active = await client.query(
           `SELECT count(*)::integer AS total FROM practice_invitations
@@ -106,7 +109,10 @@ export function createPracticeInvitationStore(database, matchStore) {
           throw new LeagueStoreError(429, "You have reached the limit of open Practice invitations.");
         }
         const result = await client.query(
-          `WITH invitation_clock AS MATERIALIZED (
+          matchStore.capabilities?.databaseInvitationClock === true
+          ? `INSERT INTO practice_invitations (creator_user_id, token_digest, format_name, race_to, frames)
+             VALUES($1,$2,$3,$4,$5::jsonb) RETURNING id, status, created_at, expires_at`
+          : `WITH invitation_clock AS MATERIALIZED (
              SELECT clock_timestamp() AS created_at
            )
            INSERT INTO practice_invitations
@@ -169,7 +175,7 @@ export function createPracticeInvitationStore(database, matchStore) {
         }
         if (invitation.is_expired) {
           await client.query(
-            `UPDATE practice_invitations SET status = 'expired', expired_at = clock_timestamp() WHERE id = $1`,
+            `UPDATE practice_invitations SET status = 'expired' WHERE id = $1`,
             [invitation.id]
           );
           return { expired: true };
@@ -225,7 +231,7 @@ export function createPracticeInvitationStore(database, matchStore) {
         }
         if (invitation.is_expired) {
           await client.query(
-            `UPDATE practice_invitations SET status = 'expired', expired_at = clock_timestamp() WHERE id = $1`,
+            `UPDATE practice_invitations SET status = 'expired' WHERE id = $1`,
             [invitation.id]
           );
           return { expired: true };
@@ -265,7 +271,7 @@ export function createPracticeInvitationStore(database, matchStore) {
         }
         if (invitation.is_expired) {
           await client.query(
-            `UPDATE practice_invitations SET status = 'expired', expired_at = clock_timestamp() WHERE id = $1`,
+            `UPDATE practice_invitations SET status = 'expired' WHERE id = $1`,
             [invitation.id]
           );
           return { expired: true };

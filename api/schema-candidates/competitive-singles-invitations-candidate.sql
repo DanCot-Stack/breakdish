@@ -164,6 +164,12 @@ $competitive_singles_target_guard$;
 
 LOCK TABLE public.matches IN ACCESS EXCLUSIVE MODE;
 
+-- Migration 016 limits the API to five Practice insert columns. Both defaults
+-- must use the same instant to respect the exact 24-hour upper bound.
+ALTER TABLE public.practice_invitations
+  ALTER COLUMN created_at SET DEFAULT pg_catalog.statement_timestamp(),
+  ALTER COLUMN expires_at SET DEFAULT (pg_catalog.statement_timestamp() + interval '24 hours');
+
 CREATE TABLE public.competitive_singles_invitations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   creator_user_id text NOT NULL REFERENCES public."user"(id) ON DELETE RESTRICT,
@@ -297,7 +303,7 @@ BEGIN
   IF NEW.opponent_user_id IS DISTINCT FROM OLD.opponent_user_id AND NOT
      (OLD.status='pending' AND NEW.status IN ('accepted_pending_creator','declined')
        AND NEW.opponent_user_id IS NOT NULL AND actor_id=NEW.opponent_user_id) THEN
-    RAISE EXCEPTION 'The invited player identity can only be set by that player's response.'
+    RAISE EXCEPTION 'Only the invited player can set their identity by responding.'
       USING ERRCODE='55000',CONSTRAINT='competitive_singles_invitation_opponent_immutable';
   END IF;
   IF NEW.status=OLD.status THEN

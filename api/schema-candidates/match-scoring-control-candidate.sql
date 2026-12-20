@@ -249,7 +249,7 @@ BEGIN
 
   RETURN QUERY
     SELECT m.id, m.status::varchar, c.operator_user_id,
-      coalesce(operator_profile.display_name,operator_user.name), c.control_version,
+      coalesce(operator_profile.display_name,operator_user.name)::text, c.control_version,
       c.heartbeat_at, c.lease_expires_at, c.expected_match_revision,
       coalesce((SELECT max(a.id)::text FROM public.match_audit_events a WHERE a.match_id = m.id), '0'),
       (c.operator_user_id = actor_id),

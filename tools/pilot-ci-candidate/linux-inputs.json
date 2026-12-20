@@ -39,11 +39,11 @@
     },
     {
       "path": "api/competitive-singles-invitation-store.js",
-      "sha256": "5759cdcb8755bba689b03ac1481451856f8f7d12ffdb014d7c23cc39fd4c5990"
+      "sha256": "86352739ee3a017c22f7089bc0b3d87de94846be8589163293674426fe711cda"
     },
     {
       "path": "api/coordinated-db-01-04.integration.test.mjs",
-      "sha256": "3999b4d05af20d4b801744c6bbcd2175b5b3cfee28c280c59cb6b67b56b52ed6"
+      "sha256": "2067076b87078d8a44c01ad9c54ecb72e8eab11bf5c831338ff8dd958fde31f0"
     },
     {
       "path": "api/event-draw-progression.js",
@@ -127,7 +127,7 @@
     },
     {
       "path": "api/match-store.js",
-      "sha256": "631543bc41edb4306a71850454f29bce80ac558db89dcd2133225301a5869dd9"
+      "sha256": "a994ebafbf52046b21d4fbeca638824edf653b533b15f482a0eed245e48c613e"
     },
     {
       "path": "api/migrate.js",
@@ -271,7 +271,7 @@
     },
     {
       "path": "api/practice-invitation-store.js",
-      "sha256": "b0f00b2422959945337a7963c0b5e5a4451a110670b612d3b8d950227dd46b25"
+      "sha256": "08b89700d1e3b2cd8d8e1c8fab0616517ec07189c706950bc6cdc18bef2afceb"
     },
     {
       "path": "api/problem-report-store.js",
@@ -291,7 +291,7 @@
     },
     {
       "path": "api/schema-candidates/competitive-singles-invitations-candidate.sql",
-      "sha256": "25d2fba8fc1132aedf613f12da2e7586f09cc6b04e610236faf3714174668204"
+      "sha256": "ce9ea4461dad27ea2cda03ebfbac93b4de61e7cfa65991474a4a5e4ce448f2f6"
     },
     {
       "path": "api/schema-candidates/flyer-attendance-candidate.sql",
@@ -315,7 +315,7 @@
     },
     {
       "path": "api/schema-candidates/match-scoring-control-candidate.sql",
-      "sha256": "760c86471914d4d251fd28174571fc816e20aeb8d3f6f27e35ae25edc5e69b6a"
+      "sha256": "ecce742cb115168451a7a4fc39fe9d43591bbc505b3743fa18f1644765d065ae"
     },
     {
       "path": "api/schema-candidates/player-pro-entitlements-candidate.sql",

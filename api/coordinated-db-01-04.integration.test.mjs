@@ -265,6 +265,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     await ensureFlyerWorkflowTestCandidate(admin, databaseName, expectedMigrations);
     await assertMatchRuntimeTestPermissionBoundary(admin, runtime);
 
+    console.log("BD_STEP schema");
     const allCandidateObjects = candidateGroups.flat();
     const existing = await admin.query(`
       SELECT name FROM unnest($1::text[]) AS objects(name)
@@ -410,6 +411,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       select_status: true, update_status: true, delete_attendance: false, insert_history: false
     });
 
+    console.log("BD_STEP membership");
     const player = syntheticAccount("player");
     const membershipPlayer = syntheticAccount("membership-player");
     const prizePlayer = syntheticAccount("prize-player");
@@ -423,9 +425,11 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       INSERT INTO public.player_membership_entitlement_grants(
         user_id,product_key,source,environment_scope,duration_months,starts_at,expires_at,granted_by,
         reason,idempotency_key
-      ) VALUES($1,'player_pro','test','test',12,pg_catalog.clock_timestamp(),
-        pg_catalog.clock_timestamp()+interval '12 months',$2,'Disposable schema acceptance','db01-'||$3)
-      RETURNING id,duration_months=12 AND expires_at >= starts_at+interval '12 months' AS twelve_months
+      ) VALUES($1,'player_pro','test','test',12,pg_catalog.statement_timestamp(),
+        ((pg_catalog.statement_timestamp() AT TIME ZONE 'UTC')+interval '12 months') AT TIME ZONE 'UTC',
+        $2,'Disposable schema acceptance','db01-'||$3)
+      RETURNING id,duration_months=12 AND expires_at =
+        ((starts_at AT TIME ZONE 'UTC')+interval '12 months') AT TIME ZONE 'UTC' AS twelve_months
     `, [player.id, adminAccount.id, randomUUID()]);
     assert.equal(entitlement.rows[0].twelve_months, true,
       "A one-year interval uses PostgreSQL calendar-month semantics, including leap years.");
@@ -474,6 +478,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // is exercised with synthetic award-like references; no result-derived or
     // production award is issued by this DB scenario.
     const awardEventReference = `test-flyer:${randomUUID()}`;
+    console.log("BD_STEP awards");
     const prizeGrants = [];
     for (const [durationMonths, place] of [[3, 5], [6, 3], [18, 1]]) {
       const command = {
@@ -685,19 +690,22 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     process.env.BREAKDISH_MATCH_SCORING_CONTROL_ENABLED = "true";
     process.env.BREAKDISH_ONE_VISIT_CLEARANCE_ENABLED = "true";
     process.env.BREAKDISH_COMPETITIVE_SINGLES_INVITATIONS_ENABLED = "true";
+    console.log("BD_STEP handover");
     const scoringStore = createMatchStore(runtime, {
       scopedCorrectionFunctions: true,
       scoringControlEnabled: true,
       oneVisitClearanceEnabled: true,
       competitiveSinglesInvitations: true
     });
+    const scorer = syntheticAccount("scoring-control");
+    await insertAccount(admin, scorer);
     const controlFixture = await scoringStore.createMatch(adminAccount.id, {
       type: "practice",
       raceTo: 1,
       formatName: "DB-02 disposable scoring-control fixture",
       frames: [{ type: "singles" }],
       participants: [
-        { userId: adminAccount.id, side: 1 },
+        { userId: scorer.id, side: 1 },
         { userId: player.id, side: 2 }
       ]
     }, { testOnly: true, idempotencyKey: randomUUID() });
@@ -745,9 +753,9 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // unrelated synthetic account so a revoked role cannot pin the scoreboard.
     const unrelatedScorer = syntheticAccount("scoring-control-unrelated");
     await insertAccount(admin, unrelatedScorer);
-    const scoringAdministrator = syntheticAccount("scoring-control-admin");
-    await insertAccount(admin, scoringAdministrator);
-    await grantSyntheticTestSuperAdmin(admin, scoringAdministrator.id);
+    const scoringAdministrator = adminAccount;
+    assert.equal(firstOperator, scorer.id);
+    assert.ok(![firstOperator, secondOperator].includes(scoringAdministrator.id));
     await assert.rejects(
       scoringStore.transitionScoringControl(controlMatchId, unrelatedScorer.id, {
         action: "event_admin_takeover",
@@ -824,6 +832,9 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     }), (error) => error.status === 403,
     "The previous scoring operator is denied even when it supplies the latest revision.");
 
+    await transition(scoringAdministrator.id, "voluntary_transfer", firstOperator,
+      "Synthetic DB-02 return to first player after administrator recovery");
+    assert.equal((await scoringStore.getScoringControl(controlMatchId, firstOperator)).canScore, true);
     let scoring = await scoringStore.setFramePlayers(controlMatchId, 1, firstOperator, {
       side: 1, players: [firstOperator], expectedRevision: currentRevision
     });
@@ -851,6 +862,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // player journey, rather than the Super Admin test-only fixture, updates
     // both players' independent statistics after bilateral confirmation. One
     // operator records both sides; only confirmed, completed play is counted.
+    console.log("BD_STEP practice");
     const practiceInvitations = createPracticeInvitationStore(runtime, scoringStore);
     const invitation = await practiceInvitations.create(firstOperator, {
       formatName: "Synthetic DB-02 statistics acceptance",
@@ -944,6 +956,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // Competitive Singles consent path against its review-only candidate:
     // creator issues, opponent previews and accepts, creator confirms, then
     // both sides score-confirm. No direct match creation bypass is available.
+    console.log("BD_STEP singles");
     const competitiveInvitations = createCompetitiveSinglesInvitationStore(runtime, scoringStore);
     await assert.rejects(
       scoringStore.createMatch(firstOperator, {
@@ -1058,8 +1071,8 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     const handover = await admin.query(
       "SELECT count(*)::integer AS count FROM public.match_scoring_handover_events WHERE match_id=$1", [controlMatchId]
     );
-    assert.equal(handover.rows[0].count, 6,
-      "Initial claim, two voluntary transfers, opponent takeover by the other player, nonparticipant administrator takeover and administrator recovery are audited once each.");
+    assert.equal(handover.rows[0].count, 7,
+      "Initial claim, three voluntary transfers, opponent takeover, administrator takeover and recovery are audited once each.");
     await assert.rejects(admin.query(
       "DELETE FROM public.match_scoring_handover_events WHERE match_id=$1", [controlMatchId]
     ), (error) => error.code === "55000");
@@ -1068,27 +1081,13 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // persists registration, attendance, eligibility, draw, seven Match Engine
     // results, bilateral player confirmations, organiser finalisation,
     // progression, final positions and event completion.
-    const owner = syntheticAccount("flyer-owner");
+    console.log("BD_STEP flyer");
+    const owner = adminAccount;
     const entrant = syntheticAccount("flyer-entrant");
-    await insertAccount(admin, owner);
     await insertAccount(admin, entrant);
-    const bootstrap = await admin.connect();
-    try {
-      await bootstrap.query("BEGIN");
-      await bootstrap.query("SELECT pg_catalog.set_config('breakdish.actor_user_id',$1,true)", [owner.id]);
-      await bootstrap.query(
-        `INSERT INTO public.platform_roles(user_id,role,assignment_type,granted_by)
-         VALUES($1,'super_admin','founder',NULL)`, [owner.id]
-      );
-      await bootstrap.query(
-        `INSERT INTO public.platform_role_events(target_user_id,role,action,actor_user_id,assignment_type)
-         VALUES($1,'super_admin','bootstrap',NULL,NULL)`, [owner.id]
-      );
-      await bootstrap.query("COMMIT");
-    } catch (error) {
-      await bootstrap.query("ROLLBACK").catch(() => {});
-      throw error;
-    } finally { bootstrap.release(); }
+    assert.deepEqual((await admin.query(
+      "SELECT user_id FROM public.platform_roles WHERE role='super_admin' AND assignment_type='founder'"
+    )).rows, [{ user_id:owner.id }]);
 
     const eventStore = createTournamentStore(runtime, { flyerAttendanceEnabled: true,
       textPhysicalTableIdentitiesEnabled: true, venueTableMetadataEnabled: true });
@@ -1464,6 +1463,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
 
     // DB-04: event report creation with a bounded narrative, scoped administrator
     // notice, immutable report content, status audit and reporter notice use synthetic accounts.
+    console.log("BD_STEP report");
     const reportClient = await admin.connect();
     let reportId;
     const reportKey = `db04-${randomUUID()}`;
@@ -1493,12 +1493,20 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     await assert.rejects(admin.query(
       "UPDATE public.breakdish_problem_reports SET description='Changed after submission.' WHERE id=$1", [reportId]
     ), (error) => error.code === "55000");
-    await assert.rejects(admin.query(`
-      INSERT INTO public.breakdish_problem_reports(
-        report_kind,reporter_user_id,event_id,summary_code,severity,description,idempotency_key
-      ) VALUES('event_incident',$1,$2,'event-administration','warning',
-        'The published fixture shows a different venue from the organiser notice.',$3)
-    `, [entrant.id, event.id, reportKey]), (error) => error.code === "23505");
+    const duplicateClient = await admin.connect();
+    try {
+      await duplicateClient.query("BEGIN");
+      await duplicateClient.query("SELECT pg_catalog.set_config('breakdish.actor_user_id',$1,true)", [entrant.id]);
+      await assert.rejects(duplicateClient.query(`
+        INSERT INTO public.breakdish_problem_reports(
+          report_kind,reporter_user_id,event_id,summary_code,severity,description,idempotency_key
+        ) VALUES('event_incident',$1,$2,'event-administration','warning',
+          'The published fixture shows a different venue from the organiser notice.',$3)
+      `, [entrant.id, event.id, reportKey]), (error) => error.code === "23505");
+    } finally {
+      try { assert.equal((await duplicateClient.query("ROLLBACK")).command, "ROLLBACK"); }
+      finally { duplicateClient.release(); }
+    }
     const statusClient = await admin.connect();
     try {
       await statusClient.query("BEGIN");
@@ -1528,6 +1536,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     // Reuse only the verified runtime pool. No superuser, connection string or
     // environment-derived credentials are passed to the application probes.
     const { verifySavedPilotJourney } = await import("./pilot-saved-journey.mjs");
+    console.log("BD_STEP recovery");
     await verifySavedPilotJourney(runtime, { firstOperator, secondOperator, eventId: event.id });
     const baselineAfter = await admin.query("SELECT array_agg(name ORDER BY id) AS migrations FROM public.breakdish_app_migrations");
     assert.deepEqual(baselineAfter.rows[0].migrations, expectedMigrations,
