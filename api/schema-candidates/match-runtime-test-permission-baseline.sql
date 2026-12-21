@@ -75,6 +75,19 @@ CREATE ROLE breakdish_match_correction_writer_test
 
 GRANT USAGE ON SCHEMA public TO breakdish_api_runtime_test;
 
+-- The restricted Practice insert may not supply its own timestamps.
+-- Keep Migration 016's exact 24-hour bound for all three scenarios.
+ALTER TABLE public.practice_invitations
+  ALTER COLUMN created_at SET DEFAULT pg_catalog.statement_timestamp(),
+  ALTER COLUMN expires_at SET DEFAULT (pg_catalog.statement_timestamp() + interval '24 hours');
+
+-- Standalone matches use the same projection, statistics and audit checks
+-- as league matches. Only expose the joined columns used by those queries.
+GRANT SELECT (id,name) ON public.leagues,public.seasons,public.divisions,public.teams
+  TO breakdish_api_runtime_test;
+GRANT SELECT (league_id,season_id) ON public.team_registrations TO breakdish_api_runtime_test;
+GRANT SELECT (league_id,user_id,status,role) ON public.league_memberships TO breakdish_api_runtime_test;
+
 -- Match-store reads and trigger predicates. These are the specific relations
 -- needed by authorized Match Store projections and state-transition checks.
 GRANT SELECT ON public.matches,public.match_participants,public.match_doubles_league_sides,
@@ -305,6 +318,12 @@ GRANT SELECT (snapshot_id,frame_number) ON public.match_format_snapshot_frames
   TO breakdish_match_correction_writer_test;
 GRANT DELETE ON public.match_format_snapshot_frames TO breakdish_match_correction_writer_test;
 
+-- Migration 007's invoker trigger locks and checks the parent on snapshot
+-- correction. Only the NOLOGIN holder of the static DELETE routines can
+-- exercise this lock. No API UPDATE access to the parent identity.
+GRANT SELECT (id,status,started_at), UPDATE (id) ON public.matches TO breakdish_match_correction_writer_test;
+GRANT SELECT (match_id,status) ON public.match_frames TO breakdish_match_correction_writer_test;
+
 CREATE FUNCTION public.breakdish_delete_match_frame_players(p_match uuid,p_frame smallint,p_side smallint)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE actor_id text;
@@ -313,7 +332,7 @@ DECLARE affected integer;
 BEGIN
   actor_id:=nullif(current_setting('breakdish.actor_user_id',true),'');
   action_name:=nullif(current_setting('breakdish.audit_action',true),'');
-  IF actor_id IS NULL OR action_name NOT IN ('player_selection_changed','admin_amendment') OR p_side NOT IN (1,2) THEN
+  IF actor_id IS NULL OR action_name IS NULL OR action_name NOT IN ('player_selection_changed','admin_amendment') OR p_side NOT IN (1,2) THEN
     RAISE EXCEPTION 'Authorized match correction context is required.' USING ERRCODE='42501';
   END IF;
   DELETE FROM public.match_frame_players WHERE match_id=p_match AND frame_number=p_frame AND side=p_side;
@@ -329,7 +348,7 @@ DECLARE affected integer;
 BEGIN
   actor_id:=nullif(current_setting('breakdish.actor_user_id',true),'');
   action_name:=nullif(current_setting('breakdish.audit_action',true),'');
-  IF actor_id IS NULL OR action_name NOT IN (
+  IF actor_id IS NULL OR action_name IS NULL OR action_name NOT IN (
       'frame_decoration_changed','frame_result_entered','frame_result_changed','bye_entered','admin_amendment'
     ) THEN RAISE EXCEPTION 'Authorized match correction context is required.' USING ERRCODE='42501'; END IF;
   DELETE FROM public.match_frame_events WHERE match_id=p_match AND frame_number=p_frame;
@@ -345,7 +364,7 @@ DECLARE affected integer;
 BEGIN
   actor_id:=nullif(current_setting('breakdish.actor_user_id',true),'');
   action_name:=nullif(current_setting('breakdish.audit_action',true),'');
-  IF actor_id IS NULL OR action_name<>'format_snapshot_changed' OR NOT EXISTS (
+  IF actor_id IS NULL OR action_name IS DISTINCT FROM 'format_snapshot_changed' OR NOT EXISTS (
       SELECT 1 FROM public.match_format_snapshots WHERE id=p_snapshot AND match_id=p_match
     ) THEN RAISE EXCEPTION 'Authorized snapshot correction context is required.' USING ERRCODE='42501'; END IF;
   DELETE FROM public.match_format_snapshot_frames WHERE snapshot_id=p_snapshot;
@@ -437,6 +456,15 @@ BEGIN
      pg_catalog.has_table_privilege('breakdish_match_audit_writer_test','public.match_audit_events','DELETE') OR
      pg_catalog.has_table_privilege('breakdish_match_audit_writer_test','public.match_audit_events','TRUNCATE') THEN
     RAISE EXCEPTION 'Permission baseline failed: audit-writer has prohibited mutation privileges.' USING ERRCODE='P0001';
+  END IF;
+  IF NOT pg_catalog.has_column_privilege('breakdish_match_correction_writer_test','public.matches','id','UPDATE')
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.pg_attribute c
+        WHERE c.attrelid='public.matches'::regclass AND c.attnum>0 AND NOT c.attisdropped
+          AND c.attname<>'id' AND pg_catalog.has_column_privilege(
+            'breakdish_match_correction_writer_test','public.matches',c.attname,'UPDATE')
+     ) OR pg_catalog.has_column_privilege('breakdish_api_runtime_test','public.matches','id','UPDATE') THEN
+    RAISE EXCEPTION 'Snapshot correction lock permission is not isolated.';
   END IF;
   IF pg_catalog.has_table_privilege('breakdish_match_correction_writer_test','public.match_frame_players','INSERT') OR
      pg_catalog.has_any_column_privilege('breakdish_match_correction_writer_test','public.match_frame_players','INSERT') OR

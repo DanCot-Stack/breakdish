@@ -123,12 +123,19 @@ export function scenarioDiagnostic(result, index) {
   const state = sqlState(code) ?? sqlState(text.match(/"sqlState"\s*:\s*"([A-Z0-9]{5})"/u)?.[1]);
   const frame = text.split("\n").find(line => line.includes("/" + file + ":") &&
     !line.trimStart().startsWith("location:") && /:\d+:\d+\)?\s*$/u.test(line));
+  // Only fixed application filenames and integer locations, never messages or paths.
+  const app = text.match(/\/api\/(match-store\.js|tournament-store\.js|statistics-store\.js|practice-invitation-store\.js|competitive-singles-invitation-store\.js|event-draw-progression\.js):([1-9]\d{0,4}):\d+\)?\s*$/mu);
+  const rejectedRelation = text.match(/\bpermission denied for (?:table|view|sequence) (leagues|seasons|divisions|teams|league_memberships|team_registrations|matches|match_audit_events|match_scoreboard|match_frame_players|match_frames|match_format_snapshots|match_format_snapshot_frames|match_guest_participants|tournament_events|tournament_event_draw_fixtures|venue_tables|practice_invitations)\b/u);
+  const refusedField = text.match(/\brecord "(?:old|new|OLD|NEW)" has no field "(outcome_type|status|winner_side|forfeiting_side|match_id|created_by|frame_number)"/u);
   const line = frame?.match(/:([1-9]\d{0,5}):\d+\)?\s*$/u)?.[1];
   return {
     checkpoint: [...text.matchAll(/^# BD_STEP (schema|membership|awards|handover|practice|singles|flyer|report|recovery)\r?$/gmu)].at(-1)?.[1] ?? null,
     scenario: index + 1, file, stage: stages.find(stage => text.includes(stage)) ?? "scenario",
     code: result.timedOut ? "timeout" : result.truncated ? "output-limit" :
       safeCodes.has(code) ? code : state ? "postgres" : "test-failure",
+    appFile: app?.[1] ?? null, appLine: app ? Number(app[2]) : null,
+    deniedRelation: state === "42501" ? rejectedRelation?.[1] ?? null : null,
+    missingField: state === "42703" ? refusedField?.[1] ?? null : null,
     sqlState: state, assertionLine: line ? Number(line) : null,
     ...(stages.some(stage => text.includes(stage)) ? {
       rollbackVerified: /"transactionRollbackVerified"\s*:\s*true/u.test(text),

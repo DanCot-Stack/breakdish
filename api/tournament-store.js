@@ -461,7 +461,7 @@ export function createTournamentStore(database, {
   }
   async function requireEvent(client, eventId, lock = false) {
     const result = await client.query(
-      `SELECT * FROM tournament_events WHERE id=$1 ${lock ? "FOR UPDATE" : "FOR KEY SHARE"}`,
+      `SELECT * FROM tournament_events WHERE id=$1 ${lock === "readOnly" ? "" : lock ? "FOR UPDATE" : "FOR KEY SHARE"}`,
       [eventId]
     );
     if (!result.rows[0]) throw new LeagueStoreError(404, "This Tournament or Flyer could not be found.");
@@ -1208,7 +1208,7 @@ export function createTournamentStore(database, {
                   queue_row.queue_reason,queue_row.status,queue_row.promoted_assignment_id,
                   queue_row.promoted_at,queue_row.cancelled_at,queue_row.cancellation_reason,
                   queue_row.created_at,queue_row.updated_at,
-                  match_row.round_number,fixture_row.draw_kind,
+                  fixture_row.round_number,fixture_row.draw_kind,
                   coalesce(home_side.display_names,'Player 1') AS side_one_name,
                   coalesce(away_side.display_names,'Player 2') AS side_two_name
              FROM tournament_event_match_queue queue_row
@@ -1318,7 +1318,7 @@ export function createTournamentStore(database, {
     async listEventTableAssignments(actorId, eventId) {
       const actor = cleanActor(actorId), event = cleanId(eventId, "event ID");
       return transact(database, actor, async (client) => {
-        await requireEvent(client, event);
+        await requireEvent(client, event, "readOnly");
         await requirePermission(client, event, actor, "manage_tables");
         const result = await client.query(
           `SELECT a.id,a.event_id,a.match_id,a.venue_id,v.name AS venue_name,
@@ -1334,7 +1334,7 @@ export function createTournamentStore(database, {
     async listEventTableInventory(actorId,eventId) {
       const actor=cleanActor(actorId),event=cleanId(eventId,"event ID");
       return transact(database,actor,async(client)=>{
-        const current=await requireEvent(client,event);
+        const current=await requireEvent(client, event, "readOnly");
         await requirePermission(client,event,actor,"manage_tables");
         const result=await client.query(
           `SELECT event_venue_row.venue_id,venue_row.name AS venue_name,
@@ -1591,7 +1591,7 @@ export function createTournamentStore(database, {
              (e.created_by=$2 OR EXISTS (SELECT 1 FROM platform_roles pr
                WHERE pr.user_id=$2 AND pr.role='super_admin')) AS can_manage_event_administrators
            FROM tournament_events e WHERE e.id=$1 AND ((e.publication_status='published' AND e.status <> 'cancelled')
-             OR ($2 IS NOT NULL AND (
+             OR ($2::text IS NOT NULL AND (
                e.created_by=$2 OR breakdish_event_has_permission(e.id,$2,'view_private') OR
                breakdish_event_has_permission(e.id,$2,'manage_event') OR
                breakdish_event_has_permission(e.id,$2,'manage_entries') OR
@@ -1946,7 +1946,7 @@ export function createTournamentStore(database, {
       requireFeature(eventAttendanceEnabled,"Flyer attendance and check-in");
       const actor=cleanActor(actorId),event=cleanId(eventId,"event ID");
       return transact(database,actor,async(client)=>{
-        const current=await requireEvent(client,event);
+        const current=await requireEvent(client, event, "readOnly");
         await requirePermission(client,event,actor,"manage_entries");
         if(current.event_kind!=="flyer"||current.competition_type!=="singles") {
           throw new LeagueStoreError(409,"Attendance listing is available only for Singles Flyers.");
@@ -2132,7 +2132,7 @@ export function createTournamentStore(database, {
       requireFeature(guestEventEntrantsEnabled,"Organiser-managed guest entrants");
       const actor=cleanActor(actorId),event=cleanId(eventId,"event ID"),operationKey=cleanGuestActionKey(idempotencyKey);
       return transact(database,actor,async(client)=>{
-        await requireEvent(client,event);
+        await requireEvent(client, event, "readOnly");
         await requirePermission(client,event,actor,"manage_entries");
         // Reuse the audited resolver in a read-only transaction. The sentinel
         // payload deliberately cannot match a write; only the minimal state
@@ -2445,7 +2445,7 @@ export function createTournamentStore(database, {
     async listEventTeams(actorId,eventId) {
       const actor=cleanActor(actorId),event=cleanId(eventId,"event ID");
       return transact(database,actor,async(client)=>{
-        await requireEvent(client,event);
+        await requireEvent(client, event, "readOnly");
         const manager=await client.query("SELECT breakdish_event_has_permission($1,$2,'manage_entries') AS allowed",[event,actor]);
         const result=await client.query(
           `SELECT t.id,t.name,t.source_team_id,t.captain_user_id,
@@ -2465,7 +2465,7 @@ export function createTournamentStore(database, {
       try {
         return await transact(database,actor,async(client)=>{
           failureStage="event-read";
-          const current = await requireEvent(client,event);
+          const current = await requireEvent(client, event, "readOnly");
           if (shadowFlyerModeEnabled && current.event_mode === "shadow_test") {
             const access = await client.query(
               `SELECT ($2=$1 OR breakdish_event_has_permission($1,$2,'view_private') OR
@@ -3036,11 +3036,11 @@ export function createTournamentStore(database, {
                WHERE ce.tournament_event_id=e.id AND tm.user_id=$2))`;
         const scope=await client.query(
           `SELECT e.publication_status,e.status,${shadowFlyerModeEnabled ? "e.event_mode," : "'official'::text AS event_mode,"}
-             ($2 IS NOT NULL AND (e.created_by=$2 OR breakdish_event_has_permission(e.id,$2,'view_private') OR
+             ($2::text IS NOT NULL AND (e.created_by=$2 OR breakdish_event_has_permission(e.id,$2,'view_private') OR
                breakdish_event_has_permission(e.id,$2,'manage_event') OR breakdish_event_has_permission(e.id,$2,'manage_draw') OR
                breakdish_event_has_permission(e.id,$2,'manage_tables') OR
                breakdish_event_has_permission(e.id,$2,'manage_disputes') OR ${entrantAccess})) AS permitted,
-             ($2 IS NOT NULL AND (e.created_by=$2 OR breakdish_event_has_permission(e.id,$2,'manage_draw'))) AS can_manage_draw
+             ($2::text IS NOT NULL AND (e.created_by=$2 OR breakdish_event_has_permission(e.id,$2,'manage_draw'))) AS can_manage_draw
            FROM tournament_events e WHERE e.id=$1`,[event,actor]
         );
         if(!scope.rows[0]) throw new LeagueStoreError(404,"This event could not be found.");

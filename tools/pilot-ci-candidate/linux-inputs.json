@@ -43,7 +43,7 @@
     },
     {
       "path": "api/coordinated-db-01-04.integration.test.mjs",
-      "sha256": "2067076b87078d8a44c01ad9c54ecb72e8eab11bf5c831338ff8dd958fde31f0"
+      "sha256": "3f77241b74c7e9d1999b68b9181ad7e74d23d45e37d2c9bcdc5f76589fc043ab"
     },
     {
       "path": "api/event-draw-progression.js",
@@ -51,7 +51,7 @@
     },
     {
       "path": "api/event-engine-migrations-001-025.integration.test.js",
-      "sha256": "cd97544b16128f927a62ac28d1a86a6badbb3e605df17e2dfff25844ff171866"
+      "sha256": "758c08bc97d3235b955cef520aecff4da3e305cde20e010e7079b4957bc24f6e"
     },
     {
       "path": "api/event-entrant-policy.js",
@@ -107,7 +107,7 @@
     },
     {
       "path": "api/guest-opponents-migration-019.integration.test.js",
-      "sha256": "b61aaf3538fbcca8de09eb7283f7d9c920850462615bb071ea5c483ec42d940e"
+      "sha256": "83d632f95e1512175a0574dab7af1a019e7f2b430fea277126a492f28d12afd2"
     },
     {
       "path": "api/league-store.js",
@@ -127,7 +127,7 @@
     },
     {
       "path": "api/match-store.js",
-      "sha256": "a994ebafbf52046b21d4fbeca638824edf653b533b15f482a0eed245e48c613e"
+      "sha256": "8fc109df36cfc8aa5b3f1c7fe2ecb706470c69e2a59d25e9dcd99700804cde30"
     },
     {
       "path": "api/migrate.js",
@@ -299,7 +299,7 @@
     },
     {
       "path": "api/schema-candidates/flyer-workflow-candidate.sql",
-      "sha256": "4c78192244bd3e631ba8db24d25e041e42a84b93e71da6cd7205956e6ea4221e"
+      "sha256": "7ed45274ed62ade70c9dea6fa0813a8b7918819e59252aaacad53a189b4fcdf7"
     },
     {
       "path": "api/schema-candidates/frame-one-visit-clearance-candidate.sql",
@@ -311,7 +311,7 @@
     },
     {
       "path": "api/schema-candidates/match-runtime-test-permission-baseline.sql",
-      "sha256": "2e6b4cb42a487e8b67aa3af2e83b7a565638106d5aac17c50190f68474cc27a2"
+      "sha256": "661ecca05e873cec54c527acce720e77812e9efdb2b45b26e73eddb0a0ff6319"
     },
     {
       "path": "api/schema-candidates/match-scoring-control-candidate.sql",
@@ -371,7 +371,7 @@
     },
     {
       "path": "api/tournament-store.js",
-      "sha256": "29c5f3482d3240461dbf5b3705f219d84952d887bc6015cb2c4d93e524dbf71e"
+      "sha256": "d91b547d2164381b41d7fec495a8cbb688c2bd2aefce6b0f9e8412748592912b"
     },
     {
       "path": "api/validation.js",

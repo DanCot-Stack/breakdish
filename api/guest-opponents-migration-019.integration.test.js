@@ -225,7 +225,13 @@ async function runM020VenueAuditAssertions() {
   assert.equal(mappedMatch.is_official, true);
   await updateMatchVenue(mappedMatch.id, venueIds[1], { reason: "Synthetic venue reassignment" });
   await updateMatchVenue(mappedMatch.id, null, { reason: "Synthetic venue removal" });
-  await updateMatchVenue(mappedMatch.id, null, { actor: null, reason: null });
+  // An unchanged mapping needs no venue reason. Migration 007 still requires
+  // an authenticated actor for the underlying UPDATE, even for a no-op.
+  await updateMatchVenue(mappedMatch.id, null, { reason: null });
+  await assert.rejects(
+    updateMatchVenue(mappedMatch.id, null, { actor: null, reason: null }),
+    (error) => error.code === "23514" && /authenticated audit actor/.test(error.message)
+  );
 
   await assert.rejects(
     updateMatchVenue(noVenueMatch.id, venueIds[0], { actor: null, reason: "Missing actor probe" }),
@@ -331,6 +337,27 @@ before(async () => {
   // Every scenario establishes or verifies its own baseline; it does not rely
   // on whichever Node test process the runner happened to launch first.
   await installMatchRuntimeTestPermissionBaseline(admin, runtime, expectedDatabase, selectedMigrationNames);
+  // PostgreSQL checks these joins even for standalone matches whose league
+  // foreign keys are null. Exercise the actual login, returning no data.
+  const projection = await runtime.query(`
+    SELECT l.id,l.name,d.id,d.name,t.id,t.name,s.id,s.name,tr.league_id,tr.season_id,
+           lm.league_id,lm.user_id,lm.status,lm.role
+      FROM public.leagues l,public.divisions d,public.teams t,public.seasons s,
+           public.team_registrations tr,public.league_memberships lm
+     WHERE false
+  `);
+  assert.equal(projection.rowCount, 0);
+  const projectionBoundary = await runtime.query(`
+    SELECT count(*)::integer AS checked,
+           bool_and(NOT pg_catalog.has_table_privilege(oid,'SELECT')
+                AND NOT pg_catalog.has_any_column_privilege(oid,'INSERT,UPDATE')
+                AND NOT pg_catalog.has_table_privilege(oid,'DELETE,TRUNCATE')) AS read_only_columns
+      FROM pg_catalog.pg_class WHERE oid IN (
+        'public.leagues'::regclass,'public.divisions'::regclass,'public.teams'::regclass,
+        'public.seasons'::regclass,'public.team_registrations'::regclass,'public.league_memberships'::regclass
+      )
+  `);
+  assert.deepEqual(projectionBoundary.rows[0], { checked: 6, read_only_columns: true });
   const guestGuardFunction = await admin.query(`
     SELECT owner_role.rolname AS owner_name, p.prosecdef AS is_security_definer,
       pg_catalog.array_to_string(p.proconfig,';') AS function_config,
@@ -748,7 +775,7 @@ test(runEventEngine025
   const createGuest = (type, displayName) => matchStore.createMatch(ownerId, {
     type, raceTo: 1, frames: [{ type: "singles" }], formatName: `Migration 019 ${type}`
   }, { guestOpponentName: displayName });
-  const casual = await createGuest("casual_singles", "Synthetic Casual Guest");
+  const { match: casual } = await createGuest("casual_singles", "Synthetic Casual Guest");
   assert.equal(casual.type, "casual_singles");
   assert.equal(casual.isOfficial, false);
   assert.equal(casual.confirmationMode, "owner_attestation");
@@ -843,10 +870,11 @@ test(runEventEngine025
     displayName: "Corrected Casual Guest", reason: "Synthetic audit correction"
   });
   const awaitingCasual = await matchStore.completeFrame(casual.id, 1, ownerId, { outcome: "played", winnerSide: 1 });
-  assert.equal(awaitingCasual.status, "awaiting_confirmation");
+  assert.equal(awaitingCasual.match.status, "awaiting_confirmation");
   await matchStore.confirmSide(casual.id, ownerId, 1);
   const completedCasual = await matchStore.finalizeMatch(casual.id, ownerId);
-  assert.equal(completedCasual.status, "completed");
+  assert.equal(completedCasual.match.status, "completed");
+  assert.equal(completedCasual.match.winnerSide, 1);
   const casualAudit = await matchStore.getAudit(casual.id, ownerId);
   assert.ok(casualAudit.some((event) => event.action_type === "guest_name_corrected"));
   assert.ok(casualAudit.some((event) => event.action_type === "confirmation_confirmed"));
@@ -862,7 +890,7 @@ test(runEventEngine025
     display_name: "Corrected Casual Guest", registered_participants: 1, guests: 1, guest_frame_slots: 1
   });
 
-  const practice = await createGuest("practice", "Synthetic Practice Guest");
+  const { match: practice } = await createGuest("practice", "Synthetic Practice Guest");
   assert.equal(practice.type, "practice");
   assert.equal(practice.isOfficial, false);
   await assert.rejects(matchStore.createMatch(ownerId, {
@@ -870,11 +898,13 @@ test(runEventEngine025
   }), (error) => error.status === 403 && /confirmed player invitation/.test(error.message));
   await matchStore.startMatch(practice.id, ownerId);
   const awaitingPractice = await matchStore.completeFrame(practice.id, 1, ownerId, { outcome: "played", winnerSide: 2 });
-  assert.equal(awaitingPractice.status, "awaiting_confirmation");
+  assert.equal(awaitingPractice.match.status, "awaiting_confirmation");
   await matchStore.confirmSide(practice.id, ownerId, 1);
   const completedPractice = await matchStore.finalizeMatch(practice.id, ownerId);
-  assert.equal(completedPractice.status, "completed");
-  await assert.rejects(matchStore.getMatch(practice.id, otherPlayerId), (error) => error.status === 403);
+  assert.equal(completedPractice.match.status, "completed");
+  assert.equal(completedPractice.match.winnerSide, 2);
+  // Both private guest categories conceal the existence of the match.
+  await assert.rejects(matchStore.getMatch(practice.id, otherPlayerId), (error) => error.status === 404);
 
   const registeredPracticeInvite = await practiceInvitationStore.create(ownerId, {
     raceTo: 1, frames: [{ type: "singles" }], formatName: "Registered Practice regression"
@@ -893,36 +923,58 @@ test(runEventEngine025
     practice_invitation_id: registeredPracticeInvite.invitation.id, registered_participants: 2, guests: 0
   }, "Migration 019 preserves the existing two-registered-player Practice invitation and confirmation path.");
 
-  // Exercise the same Match Store correction code used by the API while the
-  // disposable runtime role has no direct DELETE or audit-table write rights.
-  await matchStore.startMatch(registeredPracticeId, ownerId);
+  const outsider = syntheticAccount("outsider");
+  await insertSyntheticAccount(outsider);
+  await assert.rejects(matchStore.getMatch(registeredPracticeId, outsider.id), (error) => error.status === 403);
+
+  // Migration 007 allows format changes only before play and selection.
+  // Roll back the positive and negative probes on their own connections.
+  const snapshot = await runtime.query("SELECT id FROM public.match_format_snapshots WHERE match_id=$1", [registeredPracticeId]);
+  assert.equal(snapshot.rowCount, 1);
+  async function probeSnapshotCorrection() {
+    const client = await runtime.connect();
+    try {
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT pg_catalog.set_config('breakdish.actor_user_id',$1,true)", [ownerId]);
+        await client.query("SELECT pg_catalog.set_config('breakdish.audit_action','format_snapshot_changed',true)");
+        const removed = await client.query(
+          "SELECT public.breakdish_delete_match_snapshot_frames($1,$2) AS removed",
+          [registeredPracticeId, snapshot.rows[0].id]
+        );
+        return Number(removed.rows[0].removed);
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    } finally {
+      client.release();
+    }
+  }
+  assert.equal(await probeSnapshotCorrection(), 1,
+    "The scoped snapshot function deletes only the selected match snapshot frames.");
+  // Use the same Match Store correction paths as the API, without granting
+  // the runtime direct DELETE or audit-table write access.
+  const started = await matchStore.startMatch(registeredPracticeId, ownerId);
+  assert.equal(started.match.status, "in_progress");
+  assert.equal(started.frames.length, 1);
+  await assert.rejects(probeSnapshotCorrection(),
+    (error) => error.code === "23514" && error.constraint === "match_snapshot_unplayed_only");
   await matchStore.setFramePlayers(registeredPracticeId, 1, ownerId, { side: 1, players: [ownerId] });
   await matchStore.setFramePlayers(registeredPracticeId, 1, ownerId, { side: 1, players: [] });
   await matchStore.setFramePlayers(registeredPracticeId, 1, ownerId, { side: 1, players: [ownerId] });
-  await matchStore.completeFrame(registeredPracticeId, 1, ownerId, {
+  await matchStore.setFramePlayers(registeredPracticeId, 1, ownerId, { side: 2, players: [otherPlayerId] });
+  const scored = await matchStore.completeFrame(registeredPracticeId, 1, ownerId, {
     outcome: "played", winnerSide: 1, dishEvent: "dish", dishPlayerId: ownerId
   });
-  await matchStore.setFrameEvent(registeredPracticeId, 1, ownerId, { type: null });
-  const scopedCorrectionClient = await runtime.connect();
-  let scopedCorrectionTransactionOpen = false;
-  try {
-    await scopedCorrectionClient.query("BEGIN");
-    scopedCorrectionTransactionOpen = true;
-    await scopedCorrectionClient.query("SELECT pg_catalog.set_config('breakdish.actor_user_id',$1,true)", [ownerId]);
-    await scopedCorrectionClient.query("SELECT pg_catalog.set_config('breakdish.audit_action','format_snapshot_changed',true)");
-    const snapshot = await admin.query("SELECT id FROM public.match_format_snapshots WHERE match_id=$1", [registeredPracticeId]);
-    const removed = await scopedCorrectionClient.query(
-      "SELECT public.breakdish_delete_match_snapshot_frames($1,$2) AS removed",
-      [registeredPracticeId, snapshot.rows[0].id]
-    );
-    assert.equal(Number(removed.rows[0].removed), 1,
-      "The scoped snapshot function deletes only the selected match snapshot frames.");
-    await scopedCorrectionClient.query("ROLLBACK");
-    scopedCorrectionTransactionOpen = false;
-  } finally {
-    if (scopedCorrectionTransactionOpen) await scopedCorrectionClient.query("ROLLBACK").catch(() => {});
-    scopedCorrectionClient.release();
-  }
+  assert.equal(scored.match.status, "awaiting_confirmation");
+  assert.equal(scored.frames[0].event.type, "dish");
+  const corrected = await matchStore.setFrameEvent(registeredPracticeId, 1, ownerId, { type: null });
+  assert.equal(corrected.frames[0].event, null);
+  await matchStore.confirmSide(registeredPracticeId, ownerId, 1);
+  await matchStore.confirmSide(registeredPracticeId, otherPlayerId, 2);
+  const confirmed = await matchStore.finalizeMatch(registeredPracticeId, ownerId);
+  assert.equal(confirmed.match.status, "completed");
+  assert.equal(confirmed.match.winnerSide, 1);
   const correctionEvidence = await admin.query(`
     SELECT (SELECT count(*)::integer FROM public.match_format_snapshot_frames WHERE snapshot_id=snapshot_row.id) AS frames,
       (SELECT count(*)::integer FROM public.match_audit_events WHERE match_id=snapshot_row.match_id
@@ -941,6 +993,13 @@ test(runEventEngine025
   const statistics = await statisticsStore.getPersonalStatistics(ownerId);
   assert.equal(statistics.casualSingles.matchesPlayed, 1);
   assert.equal(statistics.practice.matchesPlayed, 2);
+  assert.equal(statistics.practice.matchesWon, 1);
+  assert.equal(statistics.practice.matchesLost, 1);
+  assert.equal(statistics.practice.dishes, 0);
+  const opponent = await statisticsStore.getPersonalStatistics(otherPlayerId);
+  assert.equal(opponent.practice.matchesPlayed, 1);
+  assert.equal(opponent.practice.matchesLost, 1);
+  assert.equal(opponent.casualSingles.matchesPlayed, 0);
   assert.equal(statistics.competitive.matchesPlayed, 0);
   assert.equal(statistics.capability.casualStatistics, "separate");
 

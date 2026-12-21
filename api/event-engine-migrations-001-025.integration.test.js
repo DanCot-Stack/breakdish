@@ -63,24 +63,30 @@ async function insertAccount(account) {
 }
 
 async function createFixtureMatch(eventId, drawId, fixtureId, actorId, store = matchStore) {
-  return store.createMatch(actorId, {
+  const { match } = await store.createMatch(actorId, {
     type: "tournament_flyer", tournamentEventId: eventId, drawId, drawFixtureId: fixtureId
   }, { eventFixture: true });
+  assert.equal(match.tournamentEventId, eventId);
+  assert.equal(match.status, "scheduled");
+  return match;
 }
 
 async function completeOrganizerAttestedFixtureMatch(store, matchId, organizerId) {
-  const started = await store.startMatch(matchId, organizerId);
-  assert.equal(started.status, "in_progress");
-  const scored = await store.completeFrame(matchId, 1, organizerId, { outcome: "played", winnerSide: 1 });
-  assert.equal(scored.status, "awaiting_confirmation",
+  const saved = await store.getMatch(matchId, organizerId);
+  const started = await store.startMatch(matchId, organizerId, saved.match.revision);
+  assert.equal(started.match.status, "in_progress");
+  const scored = await store.completeFrame(matchId, 1, organizerId, {
+    outcome: "played", winnerSide: 1, expectedRevision: started.match.revision
+  });
+  assert.equal(scored.match.status, "awaiting_confirmation",
     "A completed guest-inclusive score waits for organizer attestation.");
-  await store.confirmSide(matchId, organizerId, 1);
+  await store.confirmSide(matchId, organizerId, 1, scored.match.revision);
   const attested = await store.getMatch(matchId, organizerId);
   assert.equal(attested.confirmations.some((item) => item.side === 1 && item.action === "confirmed" && item.isCurrent), true);
-  const finalized = await store.finalizeMatch(matchId, organizerId);
-  assert.equal(finalized.status, "completed");
-  assert.equal(finalized.winnerSide, 1);
-  return finalized;
+  const finalized = await store.finalizeMatch(matchId, organizerId, attested.match.revision);
+  assert.equal(finalized.match.status, "completed");
+  assert.equal(finalized.match.winnerSide, 1);
+  return finalized.match;
 }
 
 async function officialFlyerStatisticsFor(userId) {
@@ -98,21 +104,30 @@ async function officialFlyerStatisticsFor(userId) {
   return result.rows[0];
 }
 
-async function completeFixtureMatch(matchId) {
+async function completeFixtureMatch(matchId, organizerId) {
   const participantRows = await admin.query(
     "SELECT user_id,side FROM public.match_participants WHERE match_id=$1 ORDER BY side,user_id", [matchId]
   );
   assert.equal(participantRows.rowCount, 2, "A Singles event fixture has two registered players.");
-  await matchStore.startMatch(matchId, participantRows.rows[0].user_id);
-  await matchStore.completeFrame(matchId, 1, participantRows.rows[0].user_id, {
-    outcome: "played", winnerSide: 1
-  });
+  const scorerId = participantRows.rows[0].user_id;
+  let saved = await matchStore.getMatch(matchId, scorerId);
+  saved = await matchStore.startMatch(matchId, scorerId, saved.match.revision);
   for (const participant of participantRows.rows) {
-    await matchStore.confirmSide(matchId, participant.user_id, Number(participant.side));
+    saved = await matchStore.setFramePlayers(matchId, 1, scorerId, {
+      side: Number(participant.side), players: [participant.user_id], expectedRevision: saved.match.revision
+    });
   }
-  const completed = await matchStore.finalizeMatch(matchId, participantRows.rows[0].user_id);
-  assert.equal(completed.status, "completed");
-  return completed;
+  saved = await matchStore.completeFrame(matchId, 1, scorerId, {
+    outcome: "played", winnerSide: 1, expectedRevision: saved.match.revision
+  });
+  assert.equal(saved.match.status, "awaiting_confirmation");
+  for (const participant of participantRows.rows) {
+    saved = await matchStore.confirmSide(matchId, participant.user_id, Number(participant.side), saved.match.revision);
+  }
+  const completed = await matchStore.finalizeMatch(matchId, organizerId, saved.match.revision);
+  assert.equal(completed.match.status, "completed");
+  assert.equal(completed.match.winnerSide, 1);
+  return completed.match;
 }
 
 before(async () => {
@@ -251,73 +266,8 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
     throw error;
   } finally { roleGrant.release(); }
 
-  const startAtDate = new Date(Date.now() + 48 * 60 * 60 * 1000);
-  startAtDate.setUTCSeconds(0, 0);
-  const startsAt = startAtDate.toISOString();
-  const endsAt = new Date(Date.parse(startsAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
-  const registrationDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-  const event = await eventStore.createEvent(owner.id, {
-    name: `Synthetic 001–025 event ${randomUUID()}`,
-    description: "Disposable event-engine integration fixture.",
-    eventKind: "flyer", competitionType: "singles", startsAt, endsAt,
-    registrationDeadline, capacity: 4, rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" } }
-  });
-  await eventStore.setPublicationStatus(owner.id, event.id, "published");
-  await eventStore.setRegistrationStatus(owner.id, event.id, "open", {
-    confirmed: true,
-    reason: "Synthetic integration registration reopening."
-  });
-
-  const participants = [owner, ...players];
-  const entries = [];
-  for (const participant of participants) {
-    entries.push(await eventStore.registerEntry(participant.id, event.id, { type: "singles" }));
-  }
-  for (const entry of entries) await eventStore.reviewEntry(owner.id, event.id, entry.id, "approved", "Synthetic integration approval.");
-
-  const eventAdmin = players[2];
-  const appointment = await eventStore.assignRole(owner.id, event.id, {
-    userId: eventAdmin.id,
-    role: "organiser",
-    permissions: { manage_entries: true, manage_draw: true, manage_tables: true, manage_event: true }
-  });
-  const replacementTableAdmin = players[1];
-  const replacementAppointment = await eventStore.assignRole(owner.id, event.id, {
-    userId: replacementTableAdmin.id,
-    role: "organiser",
-    permissions: { manage_draw: true, manage_tables: true }
-  });
-  assert.equal(appointment.eventId, event.id);
-  assert.equal(replacementAppointment.eventId, event.id);
-  const administrators = await eventStore.listEventAdministrators(owner.id, event.id);
-  assert.equal(administrators.administrators.some((row) => row.assignmentId === appointment.id), true);
-  assert.equal(administrators.history.some((row) => row.action === "access_granted"), true);
-  await assert.rejects(eventStore.assignRole(eventAdmin.id, event.id, {
-    userId: players[0].id, role: "official", permissions: { manage_draw: true }
-  }), (error) => error.status === 403);
-
-  await eventStore.setRegistrationStatus(owner.id, event.id, "closed", { confirmed: true });
-  const draw = await eventStore.prepareDraw(eventAdmin.id, event.id, {
-    selectionMode: "manual", competitionFormat: "single_elimination",
-    entrantOrder: entries.map((entry) => entry.id), firstScheduledAt: startsAt, intervalDays: 1,
-    plateEnabled: true, plateQualifyingRound: 1
-  });
-  await eventStore.confirmDraw(eventAdmin.id, event.id, draw.id, { confirmed: true });
-
-  const fixtureRows = await admin.query(`
-    SELECT id,draw_kind,round_number,fixture_number,side_one_entry_id,side_two_entry_id,scheduled_at,
-      side_one_source_fixture_id,side_two_source_fixture_id
-    FROM public.tournament_event_draw_fixtures WHERE draw_id=$1
-    ORDER BY draw_kind,round_number,fixture_number,id
-  `, [draw.id]);
-  const mainRoundOne = fixtureRows.rows.filter((row) => row.draw_kind === "main" && Number(row.round_number) === 1);
-  const mainFinal = fixtureRows.rows.find((row) => row.draw_kind === "main" && Number(row.round_number) === 2);
-  const plateFirst = fixtureRows.rows.find((row) => row.draw_kind === "plate");
-  assert.equal(mainRoundOne.length, 2);
-  assert.equal(mainRoundOne.every((row) => row.scheduled_at?.toISOString?.() === startsAt), true);
-  assert.ok(mainFinal);
-  assert.ok(plateFirst);
-
+  // Prepare the verified inventory before publication. The draw cannot use
+  // venue-wide defaults, and published rules freeze once entries exist.
   const venueKey = randomUUID().replaceAll("-", "");
   const venueClient = await admin.connect();
   let venueId;
@@ -363,8 +313,82 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
     await venueClient.query("ROLLBACK");
     throw error;
   } finally { venueClient.release(); }
-  await eventStore.addVenueTable(owner.id, venueId, { tableNumber: 1, reason: "Synthetic table inventory fixture." });
-  await eventStore.addEventVenue(eventAdmin.id, event.id, venueId);
+  const physicalTable = await eventStore.addVenueTable(owner.id, venueId, { tableNumber: 1, reason: "Synthetic table inventory fixture." });
+  const rotationTable = await eventStore.addVenueTable(owner.id, venueId, {
+    tableNumber: 2, reason: "Allow each finalist to rotate away from the first-round table."
+  });
+
+  const startAtDate = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  startAtDate.setUTCSeconds(0, 0);
+  const startsAt = startAtDate.toISOString();
+  const endsAt = new Date(Date.parse(startsAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const registrationDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const event = await eventStore.createEvent(owner.id, {
+    name: `Synthetic 001–025 event ${randomUUID()}`,
+    description: "Disposable event-engine integration fixture.",
+    eventKind: "flyer", competitionType: "singles", startsAt, endsAt,
+    registrationDeadline, capacity: 4, venueId, tableAvailabilityReason: "Share two synthetic tables between Main and Plate.",
+    rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" },
+      availableTableIds: [physicalTable.id, rotationTable.id] }
+  });
+  await eventStore.setPublicationStatus(owner.id, event.id, "published");
+  await eventStore.setRegistrationStatus(owner.id, event.id, "open", {
+    confirmed: true,
+    reason: "Synthetic integration registration reopening."
+  });
+
+  const participants = [owner, ...players];
+  const entries = [];
+  for (const participant of participants) {
+    entries.push(await eventStore.registerEntry(participant.id, event.id, { type: "singles" }));
+  }
+  for (const entry of entries) await eventStore.reviewEntry(owner.id, event.id, entry.id, "approved", "Synthetic integration approval.");
+
+  const eventAdmin = players[2];
+  const appointment = await eventStore.assignRole(owner.id, event.id, {
+    userId: eventAdmin.id,
+    role: "organiser",
+    permissions: { manage_entries: true, manage_draw: true, manage_tables: true, manage_event: true }
+  });
+  const replacementTableAdmin = players[1];
+  const replacementAppointment = await eventStore.assignRole(owner.id, event.id, {
+    userId: replacementTableAdmin.id,
+    role: "organiser",
+    permissions: { manage_draw: true, manage_tables: true }
+  });
+  assert.equal(appointment.eventId, event.id);
+  assert.equal(replacementAppointment.eventId, event.id);
+  const administrators = await eventStore.listEventAdministrators(owner.id, event.id);
+  assert.equal(administrators.administrators.some((row) => row.assignmentId === appointment.id), true);
+  assert.equal(administrators.history.some((row) => row.action === "access_granted"), true);
+  await assert.rejects(eventStore.assignRole(eventAdmin.id, event.id, {
+    userId: players[0].id, role: "official", permissions: { manage_draw: true }
+  }), (error) => error.status === 403);
+
+  assert.deepEqual((await eventStore.listEventVenues(eventAdmin.id, event.id)).map((venue) => venue.id), [venueId]);
+  await assert.rejects(eventStore.addEventVenue(eventAdmin.id, event.id, venueId),
+    (error) => error.status === 409, "An appointed administrator cannot duplicate the saved event venue.");
+  await eventStore.setRegistrationStatus(owner.id, event.id, "closed", { confirmed: true });
+  const draw = await eventStore.prepareDraw(eventAdmin.id, event.id, {
+    selectionMode: "manual", competitionFormat: "single_elimination",
+    entrantOrder: entries.map((entry) => entry.id), firstScheduledAt: startsAt, intervalDays: 1,
+    plateEnabled: true, plateQualifyingRound: 1
+  });
+  await eventStore.confirmDraw(eventAdmin.id, event.id, draw.id, { confirmed: true });
+
+  const fixtureRows = await admin.query(`
+    SELECT id,draw_kind,round_number,fixture_number,side_one_entry_id,side_two_entry_id,scheduled_at,
+      side_one_source_fixture_id,side_two_source_fixture_id
+    FROM public.tournament_event_draw_fixtures WHERE draw_id=$1
+    ORDER BY draw_kind,round_number,fixture_number,id
+  `, [draw.id]);
+  const mainRoundOne = fixtureRows.rows.filter((row) => row.draw_kind === "main" && Number(row.round_number) === 1);
+  const mainFinal = fixtureRows.rows.find((row) => row.draw_kind === "main" && Number(row.round_number) === 2);
+  const plateFirst = fixtureRows.rows.find((row) => row.draw_kind === "plate");
+  assert.equal(mainRoundOne.length, 2);
+  assert.equal(mainRoundOne.every((row) => row.scheduled_at?.toISOString?.() === startsAt), true);
+  assert.ok(mainFinal);
+  assert.ok(plateFirst);
 
   const matchIntervalStart = new Date(mainRoundOne[0].scheduled_at).toISOString();
   const matchIntervalEnd = new Date(Date.parse(matchIntervalStart) + 90 * 60 * 1000).toISOString();
@@ -391,17 +415,31 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
     matchId: mainMatches[0].id, startsAt: matchIntervalStart, endsAt: matchIntervalEnd
   });
   assert.equal(firstAssignment.allocationMode, "automatic");
-  const queued = await eventStore.allocateEventMatchTable(eventAdmin.id, event.id, {
-    matchId: mainMatches[1].id, startsAt: matchIntervalStart, endsAt: matchIntervalEnd
-  });
-  assert.equal(queued.status, "queued");
-  assert.equal(queued.allocationMode, "queued");
+  assert.equal(firstAssignment.venue_table_id, physicalTable.id);
+  // A conflicting allocator temporarily holds the spare table. The second
+  // match must queue rather than wait, double-book or bypass SKIP LOCKED.
+  const competingAllocator = await runtime.connect();
+  try {
+    await competingAllocator.query("BEGIN");
+    const locked = await competingAllocator.query(
+      "SELECT id FROM public.venue_tables WHERE id=$1 FOR UPDATE", [rotationTable.id]
+    );
+    assert.equal(locked.rowCount, 1);
+    const queued = await eventStore.allocateEventMatchTable(eventAdmin.id, event.id, {
+      matchId: mainMatches[1].id, startsAt: matchIntervalStart, endsAt: matchIntervalEnd
+    });
+    assert.equal(queued.status, "queued");
+    assert.equal(queued.allocationMode, "queued");
+  } finally {
+    try { await competingAllocator.query("ROLLBACK"); } finally { competingAllocator.release(); }
+  }
 
-  await completeFixtureMatch(mainMatches[0].id);
+  await completeFixtureMatch(mainMatches[0].id, owner.id);
   const autoPromoted = await eventStore.promoteAvailableEventMatchQueue(event.id, eventAdmin.id);
   assert.equal(autoPromoted.length, 1);
   assert.equal(autoPromoted[0].match_id, mainMatches[1].id);
-  await completeFixtureMatch(mainMatches[1].id);
+  assert.equal(autoPromoted[0].venue_table_id, physicalTable.id);
+  await completeFixtureMatch(mainMatches[1].id, owner.id);
 
   const finalMatch = await createFixtureMatch(event.id, draw.id, mainFinal.id, eventAdmin.id);
   const plateMatch = await createFixtureMatch(event.id, draw.id, plateFirst.id, eventAdmin.id);
@@ -418,11 +456,12 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
     matchId: finalMatch.id, startsAt: finalIntervalStart, endsAt: finalIntervalEnd
   });
   assert.equal(finalAssignment.allocationMode, "automatic");
+  assert.equal(finalAssignment.venue_table_id, rotationTable.id, "The Main finalists rotate off their last table.");
   const queuedPlate = await eventStore.allocateEventMatchTable(eventAdmin.id, event.id, {
     matchId: plateMatch.id, startsAt: finalIntervalStart, endsAt: finalIntervalEnd
   });
   assert.equal(queuedPlate.allocationMode, "queued", "Main and Plate consume the same saved event table inventory.");
-  await completeFixtureMatch(finalMatch.id);
+  await completeFixtureMatch(finalMatch.id, owner.id);
   const immutableOwner = await admin.connect();
   try {
     await immutableOwner.query("BEGIN");
@@ -438,7 +477,8 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
   const promotedPlate = await eventStore.promoteAvailableEventMatchQueue(event.id, replacementTableAdmin.id);
   assert.equal(promotedPlate.length, 1);
   assert.equal(promotedPlate[0].match_id, plateMatch.id);
-  await completeFixtureMatch(plateMatch.id);
+  assert.equal(promotedPlate[0].venue_table_id, rotationTable.id, "The Plate finalists also rotate after the Main final releases its table.");
+  await completeFixtureMatch(plateMatch.id, owner.id);
   const queueAudit = await admin.query(
     `SELECT action,actor_user_id FROM public.tournament_event_match_queue_audit WHERE event_id=$1 ORDER BY id`, [event.id]
   );
@@ -458,12 +498,15 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
   const byeEvent = await eventStore.createEvent(owner.id, {
     name: `Synthetic bye event ${randomUUID()}`, description: "Persisted bye progression fixture.",
     eventKind: "flyer", competitionType: "singles", startsAt, endsAt, registrationDeadline,
-    capacity: 3, rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" } }
+    capacity: 3, venueId, tableAvailabilityReason: "Select the verified table for the synthetic bye draw.",
+    rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" },
+      availableTableIds: [physicalTable.id] }
   });
   const byeAppointment = await eventStore.assignRole(owner.id, byeEvent.id, {
     userId: eventAdmin.id, role: "organiser", permissions: { manage_draw: true }
   });
   assert.equal(byeAppointment.eventId, byeEvent.id);
+  await eventStore.setPublicationStatus(owner.id, byeEvent.id, "published");
   await eventStore.setRegistrationStatus(owner.id, byeEvent.id, "open", {
     confirmed: true,
     reason: "Synthetic bye-event registration reopening."
@@ -558,11 +601,15 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
   const guestEvent = await candidateStore.createEvent(owner.id, {
     name: `Synthetic candidate guest Flyer ${randomUUID()}`, description: "Candidate guest identity fixture.",
     eventKind: "flyer", competitionType: "singles", startsAt, endsAt, registrationDeadline,
-    capacity: 6, rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" } }
+    capacity: 6, venueId, tableAvailabilityReason: "Select the verified table for synthetic guest fixtures.",
+    rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" },
+      availableTableIds: [physicalTable.id] }
   });
-  await candidateStore.addEventVenue(owner.id, guestEvent.id, venueId);
+  assert.deepEqual((await candidateStore.listEventVenues(owner.id, guestEvent.id)).map((venue) => venue.id), [venueId]);
   await candidateStore.setPublicationStatus(owner.id, guestEvent.id, "published");
-  await candidateStore.setRegistrationStatus(owner.id, guestEvent.id, "open", { confirmed: true });
+  await candidateStore.setRegistrationStatus(owner.id, guestEvent.id, "open", {
+    confirmed: true, reason: "Open synthetic mixed guest and registered entries."
+  });
   const guestAddKey = randomUUID();
   const guestCorrectionKey = randomUUID();
   const guestTwoAddKey = randomUUID();
@@ -628,14 +675,28 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
   const guestVsGuestFixture = guestFixtures.find((row) => row.side_one_entry_id === guestTwo.id && row.side_two_entry_id === guestThree.id);
   assert.ok(guestFixture, "The saved draw contains a registered-versus-guest fixture.");
   assert.ok(guestVsGuestFixture, "The saved manual draw contains a guest-versus-guest fixture.");
+  // The default store resolves only registered entry participants. A guest
+  // therefore fails closed before the candidate guest-side writer is reached.
   await assert.rejects(createFixtureMatch(guestEvent.id, guestDraw.id, guestFixture.id, owner.id),
-    (error) => error.status === 409 && /Guest-side Match Engine scoring/.test(error.message));
+    (error) => error.status === 409 && error.message ===
+      "Each event fixture side must resolve to exactly one approved Singles entrant: a confirmed registered player or a valid event-scoped guest.");
+  const unlinked = await admin.query(
+    "SELECT match_id FROM public.tournament_event_draw_fixtures WHERE id=$1", [guestFixture.id]
+  );
+  assert.deepEqual(unlinked.rows, [{ match_id: null }], "Refusal must leave no saved guest fixture link.");
   const guestMatchCount = await admin.query("SELECT count(*)::integer AS count FROM public.matches WHERE tournament_event_id=$1", [guestEvent.id]);
   assert.equal(guestMatchCount.rows[0].count, 0, "The default Match Store remains fail-closed until the candidate is explicitly enabled.");
   await assert.rejects(candidateStore.updateGuestEventEntrant(owner.id, guestEvent.id, guest.id, {
     displayName: "Late Guest Rename", reason: "This post-draw correction is intentionally blocked."
   }, randomUUID()), (error) => error.status === 409);
 
+  // The appointment for the earlier Flyer was revoked and cannot be reused.
+  // Grant only the draw and table permissions needed for this event's
+  // fixture creation, organizer attestation and automatic table release.
+  const guestAppointment = await candidateStore.assignRole(owner.id, guestEvent.id, {
+    userId: eventAdmin.id, role: "organiser", permissions: { manage_draw: true, manage_tables: true }
+  });
+  assert.equal(guestAppointment.eventId, guestEvent.id);
   const savedGuestLifecycleFlags = {
     nodeEnv: process.env.NODE_ENV,
     guestEntrants: process.env.BREAKDISH_EVENT_GUEST_ENTRANTS_ENABLED,
@@ -649,6 +710,8 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
       scopedCorrectionFunctions: true,
       eventGuestMatchLifecycle: true
     });
+    await assert.rejects(createFixtureMatch(guestEvent.id, guestDraw.id, guestFixture.id, players[0].id, guestLifecycleStore),
+      (error) => error.status === 403, "Entry alone cannot create or administer a guest fixture.");
     const mixedMatch = await createFixtureMatch(guestEvent.id, guestDraw.id, guestFixture.id, eventAdmin.id, guestLifecycleStore);
     assert.equal(mixedMatch.confirmationMode, "event_organizer_attestation");
     assert.equal(mixedMatch.isOfficial, true);
@@ -728,8 +791,9 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
     await linkAttempt.query("BEGIN");
     await linkAttempt.query("SELECT pg_catalog.set_config('breakdish.actor_user_id',$1,true)", [owner.id]);
     await assert.rejects(linkAttempt.query(
-      `INSERT INTO public.competition_entry_participants(entry_id,user_id,added_by) VALUES($1,$2,$2)`, [guest.id, owner.id]
-    ), (error) => error.code === "23514");
+      `INSERT INTO public.competition_entry_participants(entry_id,user_id,added_by,tournament_event_id,confirmation_status)
+       VALUES($1,$2,$2,$3,'pending')`, [guest.id, owner.id, guestEvent.id]
+    ), (error) => error.code === "23514" && error.constraint === "event_guest_no_account_link");
     await linkAttempt.query("ROLLBACK");
   } finally { linkAttempt.release(); }
 
@@ -758,6 +822,9 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
   try {
     await singleModeInsert.query("BEGIN");
     await singleModeInsert.query("SELECT pg_catalog.set_config('breakdish.actor_user_id',$1,true)", [owner.id]);
+    await singleModeInsert.query("SELECT pg_catalog.set_config('breakdish.venue_table_reason',$1,true)", [
+      "Test the single-table constraint with an otherwise valid registration."
+    ]);
     await assert.rejects(singleModeInsert.query(
       `INSERT INTO public.venue_tables(venue_id,table_number,table_label,table_label_normalized,created_by)
        VALUES($1,NULL,'Table Gamma','table gamma',$2)`, [syntheticVenue.id, owner.id]
@@ -768,11 +835,15 @@ test("guarded Migrations 001–025: event owners, saved fixtures, Main/Plate res
   const reservationEvent = await candidateStore.createEvent(owner.id, {
     name: `Synthetic concurrent reservation Flyer ${randomUUID()}`, description: "Concurrent shared table fixture.",
     eventKind: "flyer", competitionType: "singles", startsAt, endsAt, registrationDeadline,
-    capacity: 4, rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" } }
+    capacity: 4, venueId: syntheticVenue.id, tableAvailabilityReason: "Select only Table Alpha for the concurrent booking test.",
+    rulesSnapshot: { raceTo: 1, ruleset: { id: "international-eightball", version: "epa-v2d-2026-01" },
+      availableTableIds: [tableAlpha.id] }
   });
-  await candidateStore.addEventVenue(owner.id, reservationEvent.id, syntheticVenue.id);
+  assert.deepEqual((await candidateStore.listEventVenues(owner.id, reservationEvent.id)).map((venue) => venue.id), [syntheticVenue.id]);
   await candidateStore.setPublicationStatus(owner.id, reservationEvent.id, "published");
-  await candidateStore.setRegistrationStatus(owner.id, reservationEvent.id, "open", { confirmed: true });
+  await candidateStore.setRegistrationStatus(owner.id, reservationEvent.id, "open", {
+    confirmed: true, reason: "Open synthetic concurrent booking entrants."
+  });
   const reservationEntries = [];
   for (const player of [owner, ...players]) {
     reservationEntries.push(await candidateStore.registerEntry(player.id, reservationEvent.id, { type: "singles" }));

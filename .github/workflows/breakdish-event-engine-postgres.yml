@@ -48,7 +48,7 @@ jobs:
         env:
           REVIEWED_SCENARIO: ${{ matrix.scenario }}
           REVIEWED_COMMIT: ${{ github.sha }}
-          REVIEWED_MANIFEST_SHA256: '24d4b2d5be75b1e468e019c5a992e32d6d80bd99b4cb681a47455c3d12be76e2'
+          REVIEWED_MANIFEST_SHA256: '2d5552cf3f139ee47a4ffed180bb79e7bb5e00c77b90c8fe9cf544de6aa1c6a5'
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

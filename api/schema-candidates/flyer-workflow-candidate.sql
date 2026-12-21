@@ -540,7 +540,7 @@ DECLARE match_type text;
  bye_count integer;
  event_guest_count integer;
 BEGIN
-  SELECT match_type,tournament_event_id INTO match_type,match_event FROM public.matches WHERE id=NEW.match_id;
+  SELECT m.match_type,m.tournament_event_id INTO match_type,match_event FROM public.matches m WHERE m.id=NEW.match_id;
   IF NEW.event_entry_id IS NOT NULL THEN
     SELECT ce.event_entrant_identity_kind INTO entry_kind
       FROM public.match_event_entry_sides s JOIN public.competition_entries ce ON ce.id=s.entry_id
@@ -2423,6 +2423,9 @@ $candidate_writer_membership_cleanup$;
 -- append-only triggers remain in place. This capability marker lets the API
 -- keep correction controls hidden until the candidate/future migration has
 -- installed this audited behavior.
+GRANT SELECT (id,match_type,tournament_event_id,is_official,test_only,status)
+  ON public.matches TO breakdish_match_audit_writer_test;
+
 CREATE OR REPLACE FUNCTION public.breakdish_match_audit_row() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE actor_id text;
@@ -2430,9 +2433,14 @@ DECLARE actor_id text;
  match_key uuid;
  frame_key smallint;
  correction_reason text;
- event_match public.matches%ROWTYPE;
  next_value jsonb;
 BEGIN
+  IF TG_TABLE_SCHEMA <> 'public' OR TG_TABLE_NAME NOT IN (
+      'matches','match_participants','match_format_snapshots','match_format_snapshot_frames',
+      'match_frames','match_frame_players','match_frame_events','match_confirmations','match_disputes'
+    ) OR TG_OP NOT IN ('INSERT','UPDATE','DELETE') THEN
+    RAISE EXCEPTION 'Unsupported match audit trigger context.' USING ERRCODE='23514';
+  END IF;
   actor_id := nullif(current_setting('breakdish.actor_user_id',true),'');
   IF TG_TABLE_NAME='matches' AND TG_OP='INSERT' THEN actor_id:=coalesce(actor_id,NEW.created_by); END IF;
   IF actor_id IS NULL THEN RAISE EXCEPTION 'A match action requires an authenticated audit actor.' USING ERRCODE='23514'; END IF;
@@ -2487,12 +2495,14 @@ BEGIN
     ELSIF TG_TABLE_NAME='match_disputes' THEN action_name:='dispute_raised';
     ELSE action_name:='match_changed'; END IF;
   END IF;
-  IF TG_TABLE_NAME='match_frames' AND TG_OP='UPDATE' AND OLD.status='completed' AND NEW.status='completed' AND
-     ROW(OLD.outcome_type,OLD.winner_side,OLD.forfeiting_side) IS DISTINCT FROM ROW(NEW.outcome_type,NEW.winner_side,NEW.forfeiting_side) THEN
-    SELECT * INTO event_match FROM public.matches WHERE id=NEW.match_id;
-    IF event_match.match_type='tournament_flyer' AND event_match.tournament_event_id IS NOT NULL AND
-       event_match.is_official IS TRUE AND event_match.test_only IS FALSE AND
-       event_match.status IN ('completed','disputed') THEN
+  -- Only bind frame-specific fields once the shared trigger is on a frame.
+  IF TG_TABLE_NAME='match_frames' AND TG_OP='UPDATE' THEN
+    IF OLD.status='completed' AND NEW.status='completed' AND
+       ROW(OLD.outcome_type,OLD.winner_side,OLD.forfeiting_side) IS DISTINCT FROM ROW(NEW.outcome_type,NEW.winner_side,NEW.forfeiting_side) AND
+       EXISTS (SELECT 1 FROM public.matches event_match WHERE event_match.id=NEW.match_id
+          AND event_match.match_type='tournament_flyer' AND event_match.tournament_event_id IS NOT NULL
+          AND event_match.is_official IS TRUE AND event_match.test_only IS FALSE
+          AND event_match.status IN ('completed','disputed')) THEN
       correction_reason:=nullif(btrim(current_setting('breakdish.score_correction_reason',true)),'');
       IF action_name NOT IN ('admin_amendment','frame_result_changed') OR correction_reason IS NULL OR char_length(correction_reason)>1000 THEN
         RAISE EXCEPTION 'A completed official Flyer frame correction requires an authorized audited action and a reason.'

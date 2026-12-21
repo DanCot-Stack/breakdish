@@ -715,6 +715,9 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
                    WHERE audit_row.match_id=$1),0)::text AS score_revision
     `, [controlFixture.match.id]);
     assert.equal(matchIdentity.rowCount, 1, "DB-02 creates its own isolated registered-player match fixture.");
+    assert.equal(controlFixture.match.testOnly, true);
+    assert.equal(controlFixture.match.revision, matchIdentity.rows[0].score_revision,
+      "Match creation returns the audit revision required to start the saved scoreboard.");
     const participantRows = await admin.query(`
       SELECT user_id FROM public.match_participants WHERE match_id=$1 ORDER BY side,user_id LIMIT 2
     `, [matchIdentity.rows[0].id]);
@@ -732,8 +735,16 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       await admin.query(`GRANT EXECUTE ON FUNCTION ${signature} TO breakdish_api_runtime_test`);
     }
     await assertMatchRuntimeTestPermissionBoundary(admin, runtime);
-    const started = await scoringStore.startMatch(controlMatchId, firstOperator);
+    const started = await scoringStore.startMatch(controlMatchId, firstOperator, controlFixture.match.revision);
     assert.equal(started.match.status, "in_progress");
+    const savedStart = await runtime.query(`
+      SELECT max(id)::text AS revision, max(occurred_at) AS saved_at
+      FROM public.match_audit_events WHERE match_id=$1
+    `, [controlMatchId]);
+    assert.ok(savedStart.rows[0].saved_at instanceof Date);
+    assert.equal(started.match.revision, savedStart.rows[0].revision);
+    assert.deepEqual(started.match.lastSavedAt, savedStart.rows[0].saved_at);
+    assert.ok(BigInt(started.match.revision) > BigInt(controlFixture.match.revision));
     assert.equal((await scoringStore.getScoringControl(controlMatchId, firstOperator)).canScore, true,
       "The starting participant receives the initial persisted scoring lease.");
     const heartbeat = await scoringStore.heartbeatScoringControl(
@@ -741,6 +752,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     );
     assert.equal(heartbeat.control.canScore, true,
       "The current scorer can extend its lease without changing the match revision.");
+    assert.equal(heartbeat.match.match.revision, started.match.revision);
     const afterHeartbeat = await admin.query(
       "SELECT count(*)::integer AS count FROM public.match_scoring_handover_events WHERE match_id=$1",
       [controlMatchId]
@@ -795,6 +807,9 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       const result = await scoringStore.transitionScoringControl(controlMatchId, actorId, {
         action, targetOperatorUserId, reason, expectedRevision: currentRevision
       });
+      assert.equal(result.control.operatorUserId, targetOperatorUserId);
+      assert.equal(result.control.currentMatchRevision, result.match.match.revision);
+      assert.ok(BigInt(result.match.match.revision) > BigInt(currentRevision));
       currentRevision = result.match.match.revision;
       return result;
     };
@@ -820,8 +835,19 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
              lease_expires_at=pg_catalog.clock_timestamp()-interval '1 minute'
        WHERE match_id=$1
     `, [controlMatchId]);
-    await transition(scoringAdministrator.id, "operator_recovery", scoringAdministrator.id,
-      "Synthetic DB-02 returning administrator recovery");
+    const recoveryReason = "Synthetic DB-02 returning administrator recovery";
+    await transition(scoringAdministrator.id, "operator_recovery", scoringAdministrator.id, recoveryReason);
+    const recoveryAudit = await admin.query(`
+      SELECT actor_user_id,operator_user_id,reason FROM public.match_scoring_handover_events
+       WHERE match_id=$1 AND transition_type='operator_recovery'
+    `, [controlMatchId]);
+    assert.deepEqual(recoveryAudit.rows, [{
+      actor_user_id: scoringAdministrator.id, operator_user_id: scoringAdministrator.id, reason: recoveryReason
+    }], "Recovery records its reason and actor exactly once.");
+    const reopened = await scoringStore.getMatch(controlMatchId, secondOperator);
+    assert.equal(reopened.match.revision, currentRevision);
+    assert.equal(reopened.match.scoringControl.operatorUserId, scoringAdministrator.id);
+    assert.equal(reopened.permissions.canScore, false, "The previous scorer reopens in read-only mode.");
 
     await assert.rejects(scoringStore.setFramePlayers(controlMatchId, 1, firstOperator, {
       side: 1, players: [firstOperator], expectedRevision: started.match.revision
@@ -1098,7 +1124,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     const syntheticFlyerVenue = await eventStore.submitVenueSuggestion(owner.id, {
       name: `Synthetic DB-03 Flyer Venue ${randomUUID()}`,
       addressLines: ["Disposable DB-03 test address"], town: "Synthetic Town", postcode: "SK1 1AA",
-      sourceDetails: { source: "synthetic-disposable-db-03" }
+      sourceDetails: { sourceType: "manual", notes: "Synthetic disposable DB-03 venue." }
     });
     await eventStore.reviewVenueSuggestion(owner.id, syntheticFlyerVenue.id, "verified",
       "Verify synthetic venue for disposable DB-03 Flyer acceptance.");
@@ -1135,9 +1161,13 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       }
     });
     await eventStore.setPublicationStatus(owner.id, event.id, "published");
-    await eventStore.setRegistrationStatus(owner.id, event.id, "open", { confirmed: true });
-    const flyerPlayers = [owner, entrant];
-    for (let index = 3; index <= 8; index++) {
+    await eventStore.setRegistrationStatus(owner.id, event.id, "open", {
+      confirmed: true, reason: "Open the approved synthetic roster for eight individual entries."
+    });
+    // The founder administers this event. Only the eight registered competitors
+    // receive the synthetic participation grants and result-derived awards.
+    const flyerPlayers = [entrant];
+    for (let index = 2; index <= 8; index++) {
       const player = syntheticAccount(`flyer-entrant-${index}`);
       await insertAccount(admin, player);
       flyerPlayers.push(player);
@@ -1145,6 +1175,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     const flyerEntryById = new Map();
     const flyerAccountByEntryId = new Map();
     for (const player of flyerPlayers) {
+      assert.notEqual(player.id, owner.id);
       const entry = await eventStore.registerEntry(player.id, event.id, { type: "singles" });
       flyerEntryById.set(entry.id, entry);
       flyerAccountByEntryId.set(entry.id, player);
@@ -1348,7 +1379,9 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     );
     assert.deepEqual(flyerMatchRows.rows[0], { total: 7, completed: 7 });
     const completedEvent = await eventStore.setLifecycleStatus(owner.id, event.id, "completed");
-    assert.equal(completedEvent.status, "completed");
+    assert.equal(completedEvent.lifecycleStatus, "completed");
+    assert.equal((await runtime.query("SELECT status FROM public.tournament_events WHERE id=$1",
+      [event.id])).rows[0].status, "completed", "The organiser's completion is visible in persisted event state.");
     for (const player of flyerPlayers) {
       const actual = await statisticsStore.getPersonalStatistics(player.id);
       const expected = expectedFlyerStatistics.get(player.id);

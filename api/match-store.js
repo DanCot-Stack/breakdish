@@ -18,6 +18,9 @@ const ROUND_ROBIN_TYPES = new Set(["team_league", "singles_league", "doubles_lea
 const MAX_ROUND_ROBIN_FIXTURES = 500;
 const MATCH_SCOREBOARD_PROJECTION = `sb.match_id, sb.match_type, sb.status, sb.league_id, sb.season_id,
   sb.division_id, sb.home_team_id, sb.away_team_id, sb.tournament_event_id, sb.is_official,
+  m.test_only, CASE WHEN m.match_type = 'tournament_flyer' THEN
+    (SELECT fixture.round_number FROM tournament_event_draw_fixtures fixture WHERE fixture.match_id=m.id)
+    ELSE m.round_number END AS round_number,
   sb.scheduled_at, sb.venue, sb.frames_total, sb.frames_completed, sb.frames_remaining,
   sb.home_score, sb.away_score, sb.winner_side, sb.created_at, sb.started_at, sb.completed_at`;
 
@@ -290,7 +293,7 @@ async function hasEventResultPermission(client, eventId, actorId, permission, lo
     `SELECT 1 FROM tournament_event_assignments assignment_row
      WHERE assignment_row.event_id=$1 AND assignment_row.user_id=$2
        AND assignment_row.revoked_at IS NULL
-       AND assignment_row.permissions -> $3 = 'true'::jsonb
+       AND assignment_row.permissions -> $3::text = 'true'::jsonb
      ${lock ? "FOR SHARE OF assignment_row" : ""}`,
     [eventId, actorId, permission]
   );
@@ -1077,7 +1080,7 @@ function toMatch(row) {
   };
 }
 
-async function matchWithDetails(client, matchId, viewerId = null) {
+async function readMatchDetails(client, matchId, viewerId, oneVisitClearanceEnabled) {
   const eventGuestEnabled = eventGuestDatabaseEnabled();
   const eventSideJoin = eventGuestEnabled ? `
      LEFT JOIN LATERAL (
@@ -1101,7 +1104,8 @@ async function matchWithDetails(client, matchId, viewerId = null) {
     ? "fp.guest_participant_id IS NOT NULL OR event_entry.guest_display_name IS NOT NULL"
     : "fp.guest_participant_id IS NOT NULL";
   const matchResult = await client.query(
-    `SELECT ${MATCH_SCOREBOARD_PROJECTION}, m.round_number AS round_number, m.confirmation_mode, fs.race_to, l.name AS league_name, d.name AS division_name, ht.name AS home_team_name,
+    `SELECT ${MATCH_SCOREBOARD_PROJECTION}, m.confirmation_mode, fs.race_to,
+       save_audit.match_revision, save_audit.last_saved_at, l.name AS league_name, d.name AS division_name, ht.name AS home_team_name,
        at.name AS away_team_name, te.name AS tournament_name, te.status AS tournament_event_status,
        te.rules_snapshot AS event_rules_snapshot,
        coalesce(hp.display_names,${eventSideOneName}) AS home_side_name,
@@ -1143,6 +1147,7 @@ async function matchWithDetails(client, matchId, viewerId = null) {
   );
   if (!matchResult.rows[0]) return null;
   const match = toMatch(matchResult.rows[0]);
+  match.oneVisitClearanceEnabled = oneVisitClearanceEnabled;
   if (match.type === "money_match") {
     const wager = await client.query(
       "SELECT wager_amount::text AS wager_amount FROM money_match_terms WHERE match_id = $1",
@@ -1317,6 +1322,8 @@ export function createMatchStore(database, options = {}) {
   const delegatedFlyerDisputeResolutionEnabled = options.delegatedFlyerDisputeResolution === true &&
     process.env.NODE_ENV !== "production";
   const oneVisitClearanceEnabled = options.oneVisitClearanceEnabled === true && oneVisitClearanceCapabilityEnabled();
+  const matchWithDetails = (client, matchId, viewerId) =>
+    readMatchDetails(client, matchId, viewerId, oneVisitClearanceEnabled);
   const leagueTableReservationsEnabled = options.leagueTableReservationsEnabled === true && process.env.NODE_ENV !== "production";
   // Persistent single-operator scoring remains closed until its candidate SQL
   // and runtime-role execute grants have passed the separate DB acceptance.
@@ -1603,7 +1610,7 @@ export function createMatchStore(database, options = {}) {
         const eventSideOneName = eventGuestEnabled ? "event_sides.side_one_name" : "NULL::text";
         const eventSideTwoName = eventGuestEnabled ? "event_sides.side_two_name" : "NULL::text";
         const result = await client.query(
-          `SELECT ${MATCH_SCOREBOARD_PROJECTION}, m.round_number AS round_number, m.confirmation_mode, fs.race_to, ${currentFrameSelect},
+          `SELECT ${MATCH_SCOREBOARD_PROJECTION}, m.confirmation_mode, fs.race_to, ${currentFrameSelect},
              l.name AS league_name, d.name AS division_name, ht.name AS home_team_name,
              at.name AS away_team_name, te.name AS tournament_name, te.status AS tournament_event_status,
              te.rules_snapshot AS event_rules_snapshot,
@@ -1769,7 +1776,7 @@ export function createMatchStore(database, options = {}) {
     },
 
     async getMatch(matchId, viewerId = null) {
-      return withTransaction(database, null, async (client) => {
+      return withTransaction(database, viewerId, async (client) => {
         const match = await requireMatch(client, cleanUuid(matchId, "match ID"));
         let privateViewerPermitted = false;
         let isShadowFlyerMatch = false;
@@ -1807,7 +1814,6 @@ export function createMatchStore(database, options = {}) {
           privateViewerPermitted = true;
         }
         const details = await matchWithDetails(client, match.id, viewerId);
-        details.match.oneVisitClearanceEnabled = oneVisitClearanceEnabled;
         if (isShadowFlyerMatch) details.match.eventMode = "shadow_test";
         const canCorrectFlyerFrameResults = Boolean(viewerId && match.match_type === "tournament_flyer" &&
           match.tournament_event_id && match.is_official === true && match.test_only !== true &&
@@ -2573,7 +2579,6 @@ export function createMatchStore(database, options = {}) {
         let template = null;
         let frameList;
         let raceTo;
-        let roundNumber = null;
         let doublesEntries = null;
         let fixtureLink = null;
         let fixtureEntrantSides = null;
@@ -2775,7 +2780,7 @@ export function createMatchStore(database, options = {}) {
             if (fixture.match_id) throw new LeagueStoreError(409, "This draw fixture already has its saved match.");
             // A persisted draw owns the fixture schedule; client input cannot replace it.
             scheduledAt = fixture.scheduled_at ?? null;
-            roundNumber = Number(fixture.round_number);
+            const roundNumber = Number(fixture.round_number);
             if (!Number.isInteger(roundNumber) || roundNumber < 1 || roundNumber > 64) {
               throw new LeagueStoreError(409, "The confirmed draw fixture has no valid saved round.");
             }
@@ -2832,7 +2837,8 @@ export function createMatchStore(database, options = {}) {
         const matchInsertValues = [type, leagueId, seasonId, divisionId, homeTeamId, awayTeamId, tournamentEventId,
           scheduledAt, venue, actorId, testOnly, testRequestKey, practiceInvitationId,
           eventGuestEntrantSides ? eventMatchConfirmationMode(eventGuestEntrantSides) : hasGuestOpponent ? "owner_attestation" : "both_sides",
-          roundNumber];
+          // Migration 009 reserves matches.round_number for leagues. The linked draw owns Flyer rounds.
+          null];
         const insert = competitiveSinglesInvitationId
           ? await client.query(
             `INSERT INTO matches(match_type, league_id, season_id, division_id, home_team_id, away_team_id,
@@ -2885,26 +2891,6 @@ export function createMatchStore(database, options = {}) {
           );
           guestParticipantId = guest.rows[0].id;
         }
-        if (eventGuestEntrantSides) {
-          if (frameList.some((frame) => frame.type !== "singles")) invalid("Guest Flyer fixtures use persisted Singles Race-to-Frames only.");
-          for (const frame of frameList) {
-            for (const side of eventGuestEntrantSides) {
-              if (side.identityKind === "guest") {
-                await client.query(
-                  `INSERT INTO match_frame_players(match_id,frame_number,side,slot_number,user_id,guest_participant_id,event_entry_id,is_bye,selected_by)
-                   VALUES($1,$2,$3,1,NULL,NULL,$4,false,$5)`,
-                  [matchId,frame.frameNumber,side.side,side.entryId,actorId]
-                );
-              } else {
-                await client.query(
-                  `INSERT INTO match_frame_players(match_id,frame_number,side,slot_number,user_id,guest_participant_id,is_bye,selected_by)
-                   VALUES($1,$2,$3,1,$4,NULL,false,$5)`,
-                  [matchId,frame.frameNumber,side.side,side.userId,actorId]
-                );
-              }
-            }
-          }
-        }
         if (type === "doubles_league") {
           for (let index = 0; index < doublesEntries.length; index++) {
             await client.query(
@@ -2927,6 +2913,27 @@ export function createMatchStore(database, options = {}) {
           [matchId, template?.id ?? null, template?.version ?? null, template?.name ?? String(details.formatName || "Agreed match format").slice(0, 120), raceTo, actorId]
         );
         await insertSnapshotFrames(client, snapshot.rows[0].id, frameList);
+        // The snapshot trigger creates the parent frames for every selected player.
+        if (eventGuestEntrantSides) {
+          if (frameList.some((frame) => frame.type !== "singles")) invalid("Guest Flyer fixtures use persisted Singles Race-to-Frames only.");
+          for (const frame of frameList) {
+            for (const side of eventGuestEntrantSides) {
+              if (side.identityKind === "guest") {
+                await client.query(
+                  `INSERT INTO match_frame_players(match_id,frame_number,side,slot_number,user_id,guest_participant_id,event_entry_id,is_bye,selected_by)
+                   VALUES($1,$2,$3,1,NULL,NULL,$4,false,$5)`,
+                  [matchId,frame.frameNumber,side.side,side.entryId,actorId]
+                );
+              } else {
+                await client.query(
+                  `INSERT INTO match_frame_players(match_id,frame_number,side,slot_number,user_id,guest_participant_id,is_bye,selected_by)
+                   VALUES($1,$2,$3,1,$4,NULL,false,$5)`,
+                  [matchId,frame.frameNumber,side.side,side.userId,actorId]
+                );
+              }
+            }
+          }
+        }
         if (hasGuestOpponent) {
           if (frameList.some((frame) => frame.type !== "singles")) {
             invalid("Guest matches use persisted Singles Race-to-Frames only.");
