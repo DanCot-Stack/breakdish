@@ -125,7 +125,7 @@ export function scenarioDiagnostic(result, index) {
     !line.trimStart().startsWith("location:") && /:\d+:\d+\)?\s*$/u.test(line));
   // Only fixed application filenames and integer locations, never messages or paths.
   const app = text.match(/\/api\/(match-store\.js|tournament-store\.js|statistics-store\.js|practice-invitation-store\.js|competitive-singles-invitation-store\.js|event-draw-progression\.js):([1-9]\d{0,4}):\d+\)?\s*$/mu);
-  const rejectedRelation = text.match(/\bpermission denied for (?:table|view|sequence) (leagues|seasons|divisions|teams|league_memberships|team_registrations|matches|match_audit_events|match_scoreboard|match_frame_players|match_frames|match_format_snapshots|match_format_snapshot_frames|match_guest_participants|tournament_events|tournament_event_draw_fixtures|venue_tables|practice_invitations)\b/u);
+  const rejectedRelation = text.match(/\bpermission denied for (?:table|view|sequence) (leagues|seasons|divisions|teams|league_memberships|team_registrations|matches|match_audit_events|match_scoreboard|match_frame_players|match_frames|match_format_snapshots|match_format_snapshot_frames|match_guest_participants|tournament_events|tournament_event_draw_fixtures|venue_tables|venues|venue_location_verification_events|venue_location_verification_events_id_seq|venue_verification_events|platform_roles|practice_invitations)\b/u);
   const refusedField = text.match(/\brecord "(?:old|new|OLD|NEW)" has no field "(outcome_type|status|winner_side|forfeiting_side|match_id|created_by|frame_number)"/u);
   const line = frame?.match(/:([1-9]\d{0,5}):\d+\)?\s*$/u)?.[1];
   return {
@@ -544,6 +544,80 @@ async function runMigration({ url, credentials, args, role = null, apiDatabaseRo
   assert(isSafeTlsLoopbackTarget(url) && new URL(url).username === migrationRole,"migration-target");
   return execute(process.execPath, [path.join(apiRoot, "migrate.js"), ...args], {
     cwd: apiRoot, env: environment, label: `migrate-${args.join("-")}`, timeoutMs: 240_000
+  });
+}
+
+// Only the disposable 025 database reaches this point. Migration 018 moved
+// the two 017 definers away from the owner of the venue tables. Preserve
+// their locked reads without adding any right to either application login.
+async function installVenueGuardOwner(pg, url, credentials) {
+  await withClient(pg, url, credentials, async client => {
+    await client.query("BEGIN");
+    try {
+      const before = await client.query(`
+        SELECT current_database() = $1::name AND current_user = 'postgres'
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname='breakdish_venue_guard_test')
+          AND count(*) = 2 AND bool_and(p.prosecdef AND p.proowner=$2::regrole
+            AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']
+            AND NOT pg_catalog.has_function_privilege($3::name,p.oid,'EXECUTE')
+            AND NOT pg_catalog.has_function_privilege($4::name,p.oid,'EXECUTE')) AS expected,
+          bool_and(pg_catalog.has_column_privilege(p.proowner,'public.venues','postcode','SELECT')) AS previous_read,
+          bool_and(pg_catalog.has_any_column_privilege(p.proowner,'public.venues','UPDATE')) AS previous_lock
+        FROM pg_catalog.pg_proc p
+        WHERE p.oid IN ('public.breakdish_guard_venue_location_verification()'::regprocedure,
+                        'public.breakdish_guard_match_venue_mapping()'::regprocedure)
+      `, [databaseName,migrationRole,apiRole,authRole]);
+      const original = before.rows[0];
+      assert(original?.expected === true, "venue-guard-identity");
+      console.log(JSON.stringify({venueGuardBefore:{postcodeRead:original.previous_read,lock:original.previous_lock}}));
+      await client.query(`
+        CREATE ROLE breakdish_venue_guard_test NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+          NOINHERIT NOREPLICATION NOBYPASSRLS;
+        GRANT USAGE ON SCHEMA public TO breakdish_venue_guard_test;
+        GRANT SELECT (user_id,role) ON public.platform_roles TO breakdish_venue_guard_test;
+        GRANT SELECT (id,postcode,verification_status), UPDATE (id) ON public.venues TO breakdish_venue_guard_test;
+        GRANT SELECT (id,venue_id,status) ON public.venue_location_verification_events TO breakdish_venue_guard_test;
+        ALTER FUNCTION public.breakdish_guard_venue_location_verification() OWNER TO breakdish_venue_guard_test;
+        ALTER FUNCTION public.breakdish_guard_match_venue_mapping() OWNER TO breakdish_venue_guard_test;
+      `);
+      // A SHARE lock requires UPDATE on a column. No principal can log in
+      // as this owner or inherit its key privilege. Neither function writes.
+      const proof = await client.query(`
+        SELECT NOT (r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit
+          OR r.rolreplication OR r.rolbypassrls OR pg_catalog.has_schema_privilege(r.oid,'public','CREATE'))
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE r.oid IN (m.roleid,m.member))
+          AND (SELECT count(*)=2 FROM pg_catalog.pg_proc p
+            WHERE p.oid IN ('public.breakdish_guard_venue_location_verification()'::regprocedure,
+                            'public.breakdish_guard_match_venue_mapping()'::regprocedure)
+              AND p.proowner=r.oid AND p.prosecdef
+              AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']
+              AND NOT pg_catalog.has_function_privilege($1::name,p.oid,'EXECUTE')
+              AND NOT pg_catalog.has_function_privilege($2::name,p.oid,'EXECUTE'))
+          AND NOT EXISTS (
+            SELECT FROM pg_catalog.pg_attribute a
+            WHERE a.attrelid IN ('public.venues'::regclass,'public.platform_roles'::regclass,
+              'public.venue_location_verification_events'::regclass)
+              AND a.attnum>0 AND NOT a.attisdropped AND (
+                pg_catalog.has_column_privilege(r.oid,a.attrelid,a.attnum,'SELECT') IS DISTINCT FROM
+                  CASE a.attrelid WHEN 'public.venues'::regclass THEN a.attname IN ('id','postcode','verification_status')
+                    WHEN 'public.platform_roles'::regclass THEN a.attname IN ('user_id','role')
+                    ELSE a.attname IN ('id','venue_id','status') END
+                OR pg_catalog.has_column_privilege(r.oid,a.attrelid,a.attnum,'UPDATE') IS DISTINCT FROM
+                  (a.attrelid='public.venues'::regclass AND a.attname='id')
+                OR pg_catalog.has_column_privilege(r.oid,a.attrelid,a.attnum,'INSERT,REFERENCES')
+                OR pg_catalog.has_table_privilege(r.oid,a.attrelid,'DELETE,TRUNCATE,TRIGGER')
+              ))
+          AND NOT pg_catalog.has_any_column_privilege(r.oid,'public.match_venue_mapping_events','INSERT,UPDATE')
+          AS isolated
+        FROM pg_catalog.pg_roles r WHERE r.rolname='breakdish_venue_guard_test'
+      `,[apiRole,authRole]);
+      assert(proof.rows[0]?.isolated === true, "venue-guard-privileges");
+      await client.query("COMMIT");
+      console.log(JSON.stringify({venueGuardOwnerVerified:true}));
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   });
 }
 
@@ -1020,6 +1094,8 @@ async function runPostgresAcceptance() {
     assert(privilegeRestoration.rows[0]?.restored === true, "references-revoked");
     const runtimeInfo=await checkDatabaseIdentity(pg,runtimeUrl,credentials,port,databaseName,apiRole);
     assert(runtimeInfo.tls_active===true,"runtime-role-tls-and-target");
+
+    await installVenueGuardOwner(pg, databaseUrl, credentials);
 
     // Both test pools read password-free URLs. Only the two required role
     // entries exist in this private passfile, restricted by host, port and DB.

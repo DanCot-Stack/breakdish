@@ -371,7 +371,7 @@
     },
     {
       "path": "api/tournament-store.js",
-      "sha256": "d91b547d2164381b41d7fec495a8cbb688c2bd2aefce6b0f9e8412748592912b"
+      "sha256": "85a27e210ef9a9e73968812d788ea92cb8015ac23ec00ba77ca3f011016260a6"
     },
     {
       "path": "api/validation.js",

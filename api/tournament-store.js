@@ -787,9 +787,9 @@ export function createTournamentStore(database, {
         await requireSuperAdmin(client, actor);
         await client.query("SELECT set_config('breakdish.venue_verification_reason',$1,true)", [why]);
         const result = await client.query(
-          `UPDATE venues SET verification_status=$2,
-             verified_by=CASE WHEN $2='verified' THEN $3 ELSE NULL END,
-             verified_at=CASE WHEN $2='verified' THEN clock_timestamp() ELSE NULL END
+          `UPDATE venues SET verification_status=$2::varchar,
+             verified_by=CASE WHEN $2::varchar='verified' THEN $3::text ELSE NULL END,
+             verified_at=CASE WHEN $2::varchar='verified' THEN clock_timestamp() ELSE NULL END
            WHERE id=$1 AND verification_status='pending'
            RETURNING id,name,address_lines,town,postcode,verification_status,created_at,verified_at`, [venue, decision, actor]
         );
