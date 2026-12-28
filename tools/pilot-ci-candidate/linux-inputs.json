@@ -43,7 +43,7 @@
     },
     {
       "path": "api/coordinated-db-01-04.integration.test.mjs",
-      "sha256": "3f77241b74c7e9d1999b68b9181ad7e74d23d45e37d2c9bcdc5f76589fc043ab"
+      "sha256": "92a4418bcf3c08ad639156698fdde0dfc12353802f6f3fd87c7eee971162ad79"
     },
     {
       "path": "api/event-draw-progression.js",
@@ -371,7 +371,7 @@
     },
     {
       "path": "api/tournament-store.js",
-      "sha256": "85a27e210ef9a9e73968812d788ea92cb8015ac23ec00ba77ca3f011016260a6"
+      "sha256": "ecade323e7c126f38184c04dd3eced1aa18cd27325f524aa241aeb27d114e81b"
     },
     {
       "path": "api/validation.js",

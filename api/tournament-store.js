@@ -292,6 +292,7 @@ function mapManagedEvent(row, { canManageEvent = false } = {}) {
 async function transact(database, actorId, work, { readOnly = false, onStage = null } = {}) {
   onStage?.("database-connect");
   const client = await database.connect();
+  let discard = false;
   try {
     onStage?.("transaction-begin");
     await client.query(readOnly ? "BEGIN READ ONLY" : "BEGIN");
@@ -305,7 +306,8 @@ async function transact(database, actorId, work, { readOnly = false, onStage = n
     await client.query("COMMIT");
     return value;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
+    // Never return an uncertain transaction or its actor context to the pool.
+    try { await client.query("ROLLBACK"); } catch { discard = true; }
     if (error instanceof LeagueStoreError) throw error;
     if (error.code === "23505") throw new LeagueStoreError(409, "This event action conflicts with an existing registration or record.");
     if (error.code === "23P01") throw new LeagueStoreError(409, "A shared physical table or registered player is already reserved during this time.");
@@ -313,7 +315,7 @@ async function transact(database, actorId, work, { readOnly = false, onStage = n
     if (error.code === "23514" || error.code === "55000") throw new LeagueStoreError(409, "This event action conflicts with its current state or permissions.");
     throw error;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }
 
@@ -2041,7 +2043,7 @@ export function createTournamentStore(database, {
         await assertFlyerEventReady(client,current);
         const existing=await client.query(
           `SELECT event_id,snapshot_version,eligible_entry_ids,created_by,reason,created_at
-           FROM tournament_event_eligibility_snapshots WHERE event_id=$1 FOR UPDATE`,[event]
+           FROM tournament_event_eligibility_snapshots WHERE event_id=$1`,[event]
         );
         if(existing.rows[0]) return mapFlyerEligibilitySnapshot(existing.rows[0]);
         const draws=await client.query("SELECT 1 FROM tournament_event_draws WHERE event_id=$1 LIMIT 1",[event]);
@@ -2076,7 +2078,7 @@ export function createTournamentStore(database, {
       requireFeature(eventAttendanceEnabled,"Flyer attendance and check-in");
       const actor=cleanActor(actorId),event=cleanId(eventId,"event ID");
       return transact(database,actor,async(client)=>{
-        await requireEvent(client,event,false);
+        await requireEvent(client, event, "readOnly");
         await requirePermission(client,event,actor,"manage_draw");
         const result=await client.query(
           `SELECT event_id,snapshot_version,eligible_entry_ids,created_by,reason,created_at
@@ -2663,7 +2665,7 @@ export function createTournamentStore(database, {
         let eligibleEntryIds=null;
         if(eventAttendanceEnabled && current.event_kind==="flyer") {
           const snapshot=await client.query(
-            `SELECT eligible_entry_ids FROM tournament_event_eligibility_snapshots WHERE event_id=$1 FOR SHARE`,[event]
+            `SELECT eligible_entry_ids FROM tournament_event_eligibility_snapshots WHERE event_id=$1`,[event]
           );
           if(!snapshot.rows[0]) throw new LeagueStoreError(409,"Freeze and review the checked-in Flyer entrants before preparing the draw.");
           const frozenIds=snapshot.rows[0].eligible_entry_ids??[];

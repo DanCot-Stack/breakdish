@@ -1104,7 +1104,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     ), (error) => error.code === "55000");
 
     // DB-03: event-store creates a complete eight-player Flyer journey. Runtime
-    // persists registration, attendance, eligibility, draw, seven Match Engine
+    // persists registration, attendance, eligibility, draw, ten Match Engine
     // results, bilateral player confirmations, organiser finalisation,
     // progression, final positions and event completion.
     console.log("BD_STEP flyer");
@@ -1118,7 +1118,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
     const eventStore = createTournamentStore(runtime, { flyerAttendanceEnabled: true,
       textPhysicalTableIdentitiesEnabled: true, venueTableMetadataEnabled: true });
     const startsAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-    // Two tables, four quarter-finals, then two semi-finals and the final.
+    // Two tables shared by the Main and first-round-loser Plate.
     const endsAt = new Date(Date.parse(startsAt) + 8 * 60 * 60 * 1000).toISOString();
     const registrationDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const syntheticFlyerVenue = await eventStore.submitVenueSuggestion(owner.id, {
@@ -1187,20 +1187,39 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
         status: "checked_in", reason: "Synthetic checked-in attendance acceptance."
       });
     }
-    const frozen = await eventStore.freezeFlyerEligibility(owner.id, event.id, {
+    const snapshotRights = await runtime.query(`
+      SELECT has_table_privilege(current_user,'public.tournament_event_eligibility_snapshots','DELETE,TRUNCATE')
+          OR has_any_column_privilege(current_user,'public.tournament_event_eligibility_snapshots','UPDATE') AS mutable`);
+    assert.equal(snapshotRights.rows[0].mutable,false);
+    const freezeRoster=()=>eventStore.freezeFlyerEligibility(owner.id, event.id, {
       reason: "Synthetic exact-roster eligibility freeze acceptance."
     });
+    const freezes=await Promise.allSettled([freezeRoster(),freezeRoster()]);
+    for(const result of freezes) if(result.status==="rejected") throw result.reason;
+    const frozen=freezes[0].value;
+    assert.deepEqual(freezes[1].value,frozen,"Concurrent eligibility freezes must return the same immutable snapshot.");
+    assert.equal((await runtime.query(
+      "SELECT count(*)::int AS n FROM public.tournament_event_eligibility_snapshots WHERE event_id=$1",[event.id]
+    )).rows[0].n,1);
     assert.equal(flyerEntryById.size, 8);
     assert.deepEqual([...frozen.eligibleEntryIds].sort(), [...flyerEntryById.keys()].sort());
+    assert.deepEqual(await eventStore.getFlyerEligibilitySnapshot(owner.id, event.id), frozen,
+      "Read-only retrieval returns the exact frozen roster using scoped runtime privileges.");
+    assert.deepEqual(await eventStore.freezeFlyerEligibility(owner.id, event.id, {
+      reason: "Retry the same synthetic eligibility freeze."
+    }), frozen, "A repeated freeze preserves the original snapshot.");
     const attendanceAudit = await admin.query(
       "SELECT count(*)::integer AS count FROM public.tournament_event_entry_attendance_events WHERE event_id=$1", [event.id]
     );
     assert.equal(attendanceAudit.rows[0].count, 8);
 
     const draftedDraw = await eventStore.prepareDraw(owner.id, event.id, {
-      selectionMode: "random", competitionFormat: "single_elimination", firstScheduledAt: startsAt, roundMinutes: 180
+      selectionMode: "random", competitionFormat: "single_elimination", firstScheduledAt: startsAt, roundMinutes: 180,
+      plateEnabled:true, plateQualifyingRound:1
     });
-    assert.equal(draftedDraw.fixtures.length, 7, "An eight-player single-elimination Flyer persists seven fixtures.");
+    assert.equal(draftedDraw.fixtures.length, 10);
+    assert.equal(draftedDraw.fixtures.filter(item=>item.type!=="plate").length, 7);
+    assert.deepEqual(draftedDraw.plate,{enabled:true,qualifyingRound:1});
     const confirmedDraw = await eventStore.confirmDraw(owner.id, event.id, draftedDraw.id, { confirmed: true });
     assert.equal(confirmedDraw.status, "confirmed");
     await eventStore.setLifecycleStatus(owner.id, event.id, "in_progress");
@@ -1214,12 +1233,24 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
       matchesPlayed: 0, matchesWon: 0, matchesLost: 0, framesWon: 0, framesLost: 0
     }]));
     let playedFlyerMatches = 0;
-    for (const round of [1, 2, 3]) {
+    const qualifiers = new Set();
+    const winners = new Map();
+    const completedIds = new Set();
+    for (const [kind, round, fixtureCount] of [
+      ["main",1,4],["main",2,2],["plate",1,2],["plate",2,1],["main",3,1]
+    ]) {
       const [currentDraw] = await eventStore.listDraws(owner.id, event.id);
       const roundFixtures = currentDraw.fixtures.filter((fixture) =>
-        fixture.type === "main" && fixture.round === round
+        fixture.type === kind && fixture.round === round
       );
-      assert.equal(roundFixtures.length, 4 / (2 ** (round - 1)), `Round ${round} has the expected knockout fixtures.`);
+      assert.equal(roundFixtures.length,fixtureCount);
+      const roundEntries=roundFixtures.flatMap(f=>[f.sideOneEntryId,f.sideTwoEntryId]);
+      assert.equal(new Set(roundEntries).size,fixtureCount*2);
+      const expectedRound=round===1 ? (kind==="main" ? new Set(flyerEntryById.keys()) : qualifiers)
+        : winners.get(kind);
+      assert.deepEqual(new Set(roundEntries),expectedRound,
+        "Only confirmed quarter-final losers may enter the Plate, then only winners advance within each bracket.");
+      winners.set(kind,new Set());
       for (const [fixtureIndex, fixture] of roundFixtures.entries()) {
         assert.ok(fixture.sideOneResolved && fixture.sideTwoResolved,
           `Round ${round} fixture ${fixture.number} resolves both sides from approved entrants or confirmed predecessors.`);
@@ -1240,7 +1271,8 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
         assert.equal(savedSchedule.rowCount, 1);
         assert.ok(savedSchedule.rows[0].scheduled_at, "Each match has its saved event schedule before table allocation.");
         const tableStart = new Date(savedSchedule.rows[0].scheduled_at).toISOString();
-        assert.equal(Date.parse(tableStart), Date.parse(startsAt) + (round - 1) * 180 * 60000,
+        const scheduleIndex=round-1+(kind==="plate"?1:0);
+        assert.equal(Date.parse(tableStart), Date.parse(startsAt) + scheduleIndex * 180 * 60000,
           "The persisted knockout schedule uses the organiser's same-day interval.");
         const tableEnd = new Date(Date.parse(tableStart) + 90 * 60 * 1000).toISOString();
         const physicalTable = flyerAvailableTables[fixtureIndex % flyerAvailableTables.length];
@@ -1305,6 +1337,12 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
         const retryExpectedRevision = saved.match.revision;
         saved = await flyerMatchStore.finalizeMatch(created.match.id, owner.id, saved.match.revision);
         assert.equal(saved.match.status, "completed");
+        assert.equal(saved.match.winnerSide,winnerSide);
+        assert.ok(!completedIds.has(saved.match.id));
+        completedIds.add(saved.match.id);
+        const sides=[fixture.sideOneEntryId,fixture.sideTwoEntryId];
+        winners.get(kind).add(sides[winnerSide-1]);
+        if(kind==="main" && round===1) qualifiers.add(sides[2-winnerSide]);
         const releasedReservation = await admin.query(
           `SELECT status,released_by,release_reason FROM public.physical_table_reservations
             WHERE source_event_assignment_id=$1`, [assignment.id]
@@ -1365,8 +1403,19 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
         playedFlyerMatches++;
       }
     }
-    assert.equal(playedFlyerMatches, 7);
+    assert.equal(playedFlyerMatches, 10);
     const [completedDraw] = await eventStore.listDraws(owner.id, event.id);
+    assert.deepEqual(new Set(completedDraw.fixtures.map(f=>f.matchId)),completedIds);
+    for(const [kind,count] of [["main",7],["plate",3]]) {
+      const fixtures=completedDraw.fixtures.filter(f=>f.type===kind);
+      assert.equal(fixtures.length,count);
+      assert.ok(fixtures.every(f=>f.matchStatus==="completed" && [1,2].includes(f.result?.winnerSide)));
+      const final=fixtures.find(f=>f.round===(kind==="main"?3:2));
+      const champion=[final.sideOneEntryId,final.sideTwoEntryId][final.result.winnerSide-1];
+      assert.deepEqual(winners.get(kind),new Set([champion]));
+      assert.equal(qualifiers.has(champion),kind==="plate");
+      if(kind==="main") assert.equal(completedDraw.finishingPositions[0].entryId,champion);
+    }
     assert.equal(completedDraw.finishingPositions.length, 8,
       "A fully confirmed eight-player draw publishes all finishing positions.");
     assert.deepEqual(completedDraw.finishingPositions[0].positionStart, 1);
@@ -1377,7 +1426,7 @@ const previousOneVisitClearanceFlag = process.env.BREAKDISH_ONE_VISIT_CLEARANCE_
               count(*) FILTER (WHERE status='completed')::integer AS completed
          FROM public.matches WHERE tournament_event_id=$1`, [event.id]
     );
-    assert.deepEqual(flyerMatchRows.rows[0], { total: 7, completed: 7 });
+    assert.deepEqual(flyerMatchRows.rows[0], { total: 10, completed: 10 });
     const completedEvent = await eventStore.setLifecycleStatus(owner.id, event.id, "completed");
     assert.equal(completedEvent.lifecycleStatus, "completed");
     assert.equal((await runtime.query("SELECT status FROM public.tournament_events WHERE id=$1",
